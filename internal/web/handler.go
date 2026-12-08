@@ -62,6 +62,9 @@ type HostWithServices struct {
 	HealthLabel   string    // Health status label: "Healthy", "Warning", "Offline"
 	LastSeenText  string    // Human-readable "last seen" text (e.g., "5 minutes ago")
 	Description   string    // User-defined HTML description/notes for this host
+	// Virsh is set when this host has a Monit program check named "virsh-running"
+	// (KVM hosts). Shown as a dedicated Virtual Machines table on the overview.
+	Virsh *VirshOverview
 }
 
 // ServiceTypeGroup holds services of one Monit type for the host overview.
@@ -646,7 +649,7 @@ func getDashboardData() (*DashboardData, error) {
 			log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
 			host.Services = []Service{} // Empty slice
 		}
-		host.ServiceGroups = buildServiceTypeGroups(host.Services)
+		attachVirshOverview(&host)
 
 		// Append this host to the slice
 		//

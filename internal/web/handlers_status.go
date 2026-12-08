@@ -418,7 +418,7 @@ func getHostDetailData(hostID string) (*DashboardData, error) {
 		log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
 		host.Services = []Service{}
 	}
-	host.ServiceGroups = buildServiceTypeGroups(host.Services)
+	attachVirshOverview(&host)
 
 	// Adjust health status based on service failures
 	// If heartbeat shows offline (red), keep it red

@@ -249,6 +249,8 @@ func main() {
 		*debugFlag = config.MergeBool(cfg.Logging.Debug, *debugFlag)
 		*daemonMode = config.MergeBool(cfg.Process.Daemon, *daemonMode)
 		*retentionDays = config.MergeInt(cfg.Storage.RetentionDays, *retentionDays, 30)
+		// Opt-in Virtual Machines overview (default false when unset in TOML).
+		web.SetVirshOverview(cfg.Web.VirshOverview, cfg.Web.VirshOverviewService)
 	}
 
 	// Process collector address to inherit IP from -listen

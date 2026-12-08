@@ -76,6 +76,14 @@ password_format = "plain"
 cert = ""
 key = ""
 
+# Virtual Machines overview (opt-in)
+# When true, host pages show a "Virtual Machines" table parsed from the
+# named Monit program check (typically `virsh list --state-running --title`).
+# Default: false (Program checks stay in the Program group only)
+virsh_overview = false
+# Monit program check name (only used when virsh_overview = true)
+# virsh_overview_service = "virsh-running"
+
 # Storage Configuration
 [storage]
 # SQLite database file path

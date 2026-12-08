@@ -152,8 +152,9 @@
                         </div>
                     </div>
 
-                    {{if $host.ServiceGroups}}
+                    {{if or $host.ServiceGroups $host.Virsh}}
                     <div class="space-y-3">
+                        {{$virshAfterSystem := false}}
                         {{range $group := $host.ServiceGroups}}
                         <details class="border rounded-lg bg-white shadow-sm service-type-details" data-host-id="{{$host.ID}}" data-service-type="{{$group.Type}}" {{if or $group.HasIssue (eq $group.Type 0) (eq $group.Type 5)}}open{{end}}>
                             <summary class="cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 rounded-lg">
@@ -282,6 +283,13 @@
                                 </table>
                             </div>
                         </details>
+                        {{if and (eq $group.Type 5) $host.Virsh}}
+                        {{$virshAfterSystem = true}}
+                        {{template "virsh-overview-section" $host}}
+                        {{end}}
+                        {{end}}
+                        {{if and $host.Virsh (not $virshAfterSystem)}}
+                        {{template "virsh-overview-section" $host}}
                         {{end}}
                     </div>
                     {{else}}
@@ -954,3 +962,58 @@
 <script src="/static/silences.js?v={{.AppVersion}}"></script>
 </body>
 </html>
+
+{{/* Virtual Machines block — rendered after System (type 5), or as fallback if System is absent. */}}
+{{define "virsh-overview-section"}}
+{{if .Virsh}}
+<details class="border rounded-lg bg-white shadow-sm service-type-details" data-host-id="{{.ID}}" data-service-type="vm" open>
+    <summary class="cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 rounded-lg">
+        <span class="font-semibold text-gray-800">
+            Virtual Machines
+            <span class="ml-2 text-sm font-normal text-gray-500">({{len .Virsh.VMs}})</span>
+        </span>
+        {{if .Virsh.StatusOK}}
+        <span class="px-2 py-0.5 rounded text-xs bg-green-500 text-white">ok</span>
+        {{else}}
+        <span class="px-2 py-0.5 rounded text-xs bg-yellow-500 text-white">issues</span>
+        {{end}}
+    </summary>
+    <div class="px-2 pb-3 overflow-x-auto">
+        <table class="min-w-full">
+            <thead>
+                <tr class="border-b-2 text-xs uppercase tracking-wide text-gray-500">
+                    <th class="text-right py-2 px-3">Id</th>
+                    <th class="text-left py-2 px-3">Name</th>
+                    <th class="text-left py-2 px-3">Status</th>
+                    <th class="text-left py-2 px-3">Title</th>
+                    <th class="text-left py-2 px-3">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range $vm := .Virsh.VMs}}
+                <tr class="border-b hover:bg-gray-50">
+                    <td class="py-2 px-3 text-right text-sm font-mono">{{$vm.ID}}</td>
+                    <td class="py-2 px-3 font-medium font-mono">{{$vm.Name}}</td>
+                    <td class="py-2 px-3 text-sm">
+                        <span class="px-2 py-1 rounded text-xs bg-green-500 text-white">{{$vm.Status}}</span>
+                    </td>
+                    <td class="py-2 px-3 text-sm text-gray-700">{{$vm.Title}}</td>
+                    <td class="py-2 px-3">
+                        <a href="/host/{{$.ID}}/service/{{$.Virsh.ServiceName}}" class="text-blue-600 hover:text-blue-800 hover:underline text-sm">detail</a>
+                    </td>
+                </tr>
+                {{else}}
+                <tr>
+                    <td colspan="5" class="py-3 px-3 text-sm text-gray-500 text-center">
+                        No running VMs
+                        · <a href="/host/{{.ID}}/service/{{.Virsh.ServiceName}}" class="text-blue-600 hover:underline">{{.Virsh.ServiceName}}</a>
+                        (exit {{.Virsh.ExitStatus}})
+                    </td>
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+</details>
+{{end}}
+{{end}}

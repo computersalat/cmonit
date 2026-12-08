@@ -96,6 +96,24 @@ those inserts; stale-service cleanup then deleted the Program services. Bridges
 also send `link_duplex=-1` (unknown), which failed `network_metrics` inserts.
 v20 rebuilds both CHECKs (`monitor <= 7`, `duplex IN (-1,0,1)`).
 
+## Follow-up: Virtual Machines overview (KVM)
+
+Opt-in via config (default **off**):
+
+```toml
+[web]
+virsh_overview = true
+# virsh_overview_service = "virsh-running"   # optional
+```
+
+When enabled, cmonit parses that Monit **program** check
+(`virsh list --state-running --title`) into a **Virtual Machines** table
+(directly under System) and hides the check from the Program group.
+See `internal/web/virsh.go`.
+
+Native Monit has no VM check type; a custom-type patch is sketched in
+`docs/TODO-monit-custom-check-type.md` (optional upstream work).
+
 ## Out of scope / follow-ups
 
 - Global status page (`/`) still host-level only; could show worst FS % later.

@@ -89,6 +89,14 @@ type WebConfig struct {
 	// Key is the TLS key file path for HTTPS (applies to both Web UI and Collector)
 	// Empty string disables TLS (uses HTTP)
 	Key string `toml:"key"`
+
+	// VirshOverview enables a dedicated "Virtual Machines" table on host
+	// overview pages, parsed from a Monit program check (default off).
+	VirshOverview bool `toml:"virsh_overview"`
+
+	// VirshOverviewService is the Monit program check name to parse when
+	// VirshOverview is true. Empty uses "virsh-running".
+	VirshOverviewService string `toml:"virsh_overview_service"`
 }
 
 // StorageConfig contains database and file storage settings.
