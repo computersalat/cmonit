@@ -668,7 +668,7 @@ func StoreService(db queryer, hostID string, service *parser.Service) error {
 		service.Name,        // Service name (e.g., "nginx", "system", "sshd")
 		service.Type,        // Service type (0-8, see parser.Service docs)
 		service.Status,      // Current status (0=OK, 1=failed, etc.)
-		service.Monitor,     // Monitoring state (0=not monitored, 1=monitored, 2=init)
+		service.Monitor,     // Monitor bitmask (0=off, 1=on, 2=init, 4=waiting; may be OR-combined)
 		pid,                 // Process ID (for process services)
 		cpuPercent,          // CPU usage % (for process services)
 		memoryPercent,       // Memory usage % (for process services)

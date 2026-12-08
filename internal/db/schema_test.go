@@ -306,3 +306,111 @@ func TestDeleteHostRemovesItsMetricsAndSeries(t *testing.T) {
 		t.Fatalf("other host's points = %d, want 1", n)
 	}
 }
+
+// Monit program checks with "every N cycles" report monitor=4 (Waiting) on
+// skipped cycles; bridges report duplex=-1. Schema v20 must accept both.
+func TestSchemaV20AcceptsMonitorWaitingAndUnknownDuplex(t *testing.T) {
+	d := openFresh(t)
+	if _, err := d.Exec(`INSERT INTO services (host_id, name, type, status, monitor)
+		VALUES ('h1', 'wg220', 7, 0, 4)`); err != nil {
+		t.Fatalf("insert monitor=4: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO services (host_id, name, type, status, monitor)
+		VALUES ('h1', 'wg255', 7, 0, 5)`); err != nil {
+		t.Fatalf("insert monitor=5 (on|waiting): %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO network_metrics
+		(host_id, service_name, link_state, link_speed, link_duplex, collected_at)
+		VALUES ('h1', 'br0', 1, 0, -1, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatalf("insert duplex=-1: %v", err)
+	}
+}
+
+func TestMigrateV20FromV19(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.db")
+	d, err := InitDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-v20 DB: rebuild services/network_metrics with the old CHECKs.
+	if _, err := d.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE services_old (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			host_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			type INTEGER CHECK (type >= 0 AND type <= 8),
+			status INTEGER CHECK (status >= 0),
+			monitor INTEGER CHECK (monitor >= 0 AND monitor <= 2),
+			pid INTEGER CHECK (pid > 0),
+			cpu_percent REAL CHECK (cpu_percent >= 0),
+			memory_percent REAL CHECK (memory_percent >= 0 AND memory_percent <= 100),
+			memory_kb INTEGER CHECK (memory_kb >= 0),
+			collected_at DATETIME,
+			last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE,
+			UNIQUE(host_id, name)
+		)`,
+		`INSERT INTO services_old SELECT * FROM services`,
+		`DROP TABLE services`,
+		`ALTER TABLE services_old RENAME TO services`,
+		`CREATE TABLE network_metrics_old (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			host_id TEXT NOT NULL,
+			service_name TEXT NOT NULL,
+			link_state INTEGER CHECK (link_state IN (0, 1)),
+			link_speed INTEGER CHECK (link_speed >= 0),
+			link_duplex INTEGER CHECK (link_duplex IN (0, 1)),
+			download_packets_now INTEGER CHECK (download_packets_now >= 0),
+			download_packets_total INTEGER CHECK (download_packets_total >= 0),
+			download_bytes_now INTEGER CHECK (download_bytes_now >= 0),
+			download_bytes_total INTEGER CHECK (download_bytes_total >= 0),
+			download_errors_now INTEGER CHECK (download_errors_now >= 0),
+			download_errors_total INTEGER CHECK (download_errors_total >= 0),
+			upload_packets_now INTEGER CHECK (upload_packets_now >= 0),
+			upload_packets_total INTEGER CHECK (upload_packets_total >= 0),
+			upload_bytes_now INTEGER CHECK (upload_bytes_now >= 0),
+			upload_bytes_total INTEGER CHECK (upload_bytes_total >= 0),
+			upload_errors_now INTEGER CHECK (upload_errors_now >= 0),
+			upload_errors_total INTEGER CHECK (upload_errors_total >= 0),
+			collected_at DATETIME NOT NULL,
+			FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+		)`,
+		`INSERT INTO network_metrics_old SELECT * FROM network_metrics`,
+		`DROP TABLE network_metrics`,
+		`ALTER TABLE network_metrics_old RENAME TO network_metrics`,
+		`CREATE INDEX IF NOT EXISTS idx_network_metrics_lookup ON network_metrics(host_id, service_name, collected_at)`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatalf("setup old schema: %v\nSQL: %s", err, q)
+		}
+	}
+	if _, err := d.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		t.Fatal(err)
+	}
+	rollBackVersionTo(t, d, 19)
+	d.Close()
+
+	d, err = InitDB(path)
+	if err != nil {
+		t.Fatalf("v19->v20 migration failed: %v", err)
+	}
+	defer d.Close()
+	if v, _ := getSchemaVersion(d); v != currentSchemaVersion {
+		t.Fatalf("schema version = %d, want %d", v, currentSchemaVersion)
+	}
+	if _, err := d.Exec(`INSERT INTO hosts (id, hostname, last_seen, poll_interval) VALUES ('h1', 'web01', CURRENT_TIMESTAMP, 30)`); err != nil {
+		// host may already exist from create path — ignore unique failure by checking
+		if _, err2 := d.Exec(`INSERT OR IGNORE INTO hosts (id, hostname, last_seen, poll_interval) VALUES ('h1', 'web01', CURRENT_TIMESTAMP, 30)`); err2 != nil {
+			t.Fatal(err2)
+		}
+	}
+	if _, err := d.Exec(`INSERT INTO services (host_id, name, type, status, monitor) VALUES ('h1', 'prog', 7, 0, 4)`); err != nil {
+		t.Fatalf("after migration monitor=4 rejected: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO network_metrics (host_id, service_name, link_state, link_speed, link_duplex, collected_at) VALUES ('h1', 'br0', 1, 0, -1, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatalf("after migration duplex=-1 rejected: %v", err)
+	}
+}

@@ -31,7 +31,7 @@ import (
 
 // currentSchemaVersion is the current database schema version.
 // Increment this when making schema changes that require migration.
-const currentSchemaVersion = 19
+const currentSchemaVersion = 20
 
 // SQL schema for the cmonit database
 //
@@ -144,7 +144,8 @@ const (
 	//   - type: Service type integer from Monit (0=filesystem, 1=directory, 2=file,
 	//           3=process, 4=host, 5=system, 6=fifo, 7=program, 8=net)
 	//   - status: Current status (0=running/ok, 1=failed, etc.)
-	//   - monitor: Monitoring mode (0=not monitored, 1=monitored, 2=init)
+	//   - monitor: Monit monitor-state bitmask (0=off, 1=on, 2=init, 4=waiting;
+	//     values may be OR-combined, so valid range is 0..7)
 	//   - pid: Process ID (for process services)
 	//   - cpu_percent: CPU usage percentage (for process services)
 	//   - memory_percent: Memory usage percentage (for process services)
@@ -167,7 +168,7 @@ const (
 		name TEXT NOT NULL,
 		type INTEGER CHECK (type >= 0 AND type <= 8),
 		status INTEGER CHECK (status >= 0),
-		monitor INTEGER CHECK (monitor >= 0 AND monitor <= 2),
+		monitor INTEGER CHECK (monitor >= 0 AND monitor <= 7),
 		pid INTEGER CHECK (pid > 0),
 		cpu_percent REAL CHECK (cpu_percent >= 0),
 		memory_percent REAL CHECK (memory_percent >= 0 AND memory_percent <= 100),
@@ -443,7 +444,7 @@ const (
 	//   - service_name: Network interface service name (e.g., "Ethernet")
 	//   - link_state: Link status (1=up, 0=down)
 	//   - link_speed: Speed in bits per second (e.g., 1000000000 = 1 Gbps)
-	//   - link_duplex: Duplex mode (1=full-duplex, 0=half-duplex)
+	//   - link_duplex: Duplex mode (1=full, 0=half, -1=unknown; bridges/VLANs often report -1)
 	//   - download_packets_now: Current download packets per second
 	//   - download_packets_total: Total download packets since boot
 	//   - download_bytes_now: Current download bytes per second
@@ -467,7 +468,7 @@ const (
 		service_name TEXT NOT NULL,
 		link_state INTEGER CHECK (link_state IN (0, 1)),
 		link_speed INTEGER CHECK (link_speed >= 0),
-		link_duplex INTEGER CHECK (link_duplex IN (0, 1)),
+		link_duplex INTEGER CHECK (link_duplex IN (-1, 0, 1)),
 		download_packets_now INTEGER CHECK (download_packets_now >= 0),
 		download_packets_total INTEGER CHECK (download_packets_total >= 0),
 		download_bytes_now INTEGER CHECK (download_bytes_now >= 0),
@@ -1551,6 +1552,148 @@ func migrateSchema(db *sql.DB, fromVersion, toVersion int) error {
 				return err
 			}
 			log.Printf("[INFO] Successfully migrated to schema version 19")
+
+		case 19:
+			// Monit sends <monitor> as a bitmask (0=off, 1=on, 2=init, 4=waiting).
+			// Program checks with "every N cycles" report monitor=4 on skipped
+			// cycles; the old CHECK (monitor <= 2) rejected those rows, after
+			// which stale-service cleanup deleted the Program entries.
+			// Bridges/VLANs report link duplex=-1 (unknown); old CHECK only
+			// allowed 0/1, so network_metrics inserts failed.
+			log.Printf("[INFO] Migrating from v19 to v20: Relax monitor and link_duplex CHECKs")
+
+			if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+				return fmt.Errorf("migration v19->v20 failed disabling foreign_keys: %w", err)
+			}
+
+			tx, err := db.Begin()
+			if err != nil {
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 failed beginning transaction: %w", err)
+			}
+
+			rebuild := func(dropSQL, createSQL, copySQL, indexSQL string) error {
+				if _, err := tx.Exec(dropSQL); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(createSQL); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(copySQL); err != nil {
+					return err
+				}
+				if indexSQL != "" {
+					if _, err := tx.Exec(indexSQL); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+
+			if err := rebuild(
+				`DROP TABLE IF EXISTS services_new`,
+				`CREATE TABLE services_new (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					host_id TEXT NOT NULL,
+					name TEXT NOT NULL,
+					type INTEGER CHECK (type >= 0 AND type <= 8),
+					status INTEGER CHECK (status >= 0),
+					monitor INTEGER CHECK (monitor >= 0 AND monitor <= 7),
+					pid INTEGER CHECK (pid > 0),
+					cpu_percent REAL CHECK (cpu_percent >= 0),
+					memory_percent REAL CHECK (memory_percent >= 0 AND memory_percent <= 100),
+					memory_kb INTEGER CHECK (memory_kb >= 0),
+					collected_at DATETIME,
+					last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+					FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE,
+					UNIQUE(host_id, name)
+				)`,
+				`INSERT INTO services_new
+					(id, host_id, name, type, status, monitor, pid, cpu_percent, memory_percent, memory_kb, collected_at, last_seen)
+					SELECT id, host_id, name, type, status, monitor, pid, cpu_percent, memory_percent, memory_kb, collected_at, last_seen
+					FROM services`,
+				"",
+			); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 services rebuild failed: %w", err)
+			}
+			if _, err := tx.Exec(`DROP TABLE services`); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 drop services failed: %w", err)
+			}
+			if _, err := tx.Exec(`ALTER TABLE services_new RENAME TO services`); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 rename services failed: %w", err)
+			}
+
+			if err := rebuild(
+				`DROP TABLE IF EXISTS network_metrics_new`,
+				`CREATE TABLE network_metrics_new (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					host_id TEXT NOT NULL,
+					service_name TEXT NOT NULL,
+					link_state INTEGER CHECK (link_state IN (0, 1)),
+					link_speed INTEGER CHECK (link_speed >= 0),
+					link_duplex INTEGER CHECK (link_duplex IN (-1, 0, 1)),
+					download_packets_now INTEGER CHECK (download_packets_now >= 0),
+					download_packets_total INTEGER CHECK (download_packets_total >= 0),
+					download_bytes_now INTEGER CHECK (download_bytes_now >= 0),
+					download_bytes_total INTEGER CHECK (download_bytes_total >= 0),
+					download_errors_now INTEGER CHECK (download_errors_now >= 0),
+					download_errors_total INTEGER CHECK (download_errors_total >= 0),
+					upload_packets_now INTEGER CHECK (upload_packets_now >= 0),
+					upload_packets_total INTEGER CHECK (upload_packets_total >= 0),
+					upload_bytes_now INTEGER CHECK (upload_bytes_now >= 0),
+					upload_bytes_total INTEGER CHECK (upload_bytes_total >= 0),
+					upload_errors_now INTEGER CHECK (upload_errors_now >= 0),
+					upload_errors_total INTEGER CHECK (upload_errors_total >= 0),
+					collected_at DATETIME NOT NULL,
+					FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+				)`,
+				`INSERT INTO network_metrics_new
+					(id, host_id, service_name, link_state, link_speed, link_duplex,
+					 download_packets_now, download_packets_total, download_bytes_now, download_bytes_total,
+					 download_errors_now, download_errors_total, upload_packets_now, upload_packets_total,
+					 upload_bytes_now, upload_bytes_total, upload_errors_now, upload_errors_total, collected_at)
+					SELECT id, host_id, service_name, link_state, link_speed, link_duplex,
+					 download_packets_now, download_packets_total, download_bytes_now, download_bytes_total,
+					 download_errors_now, download_errors_total, upload_packets_now, upload_packets_total,
+					 upload_bytes_now, upload_bytes_total, upload_errors_now, upload_errors_total, collected_at
+					FROM network_metrics`,
+				`CREATE INDEX IF NOT EXISTS idx_network_metrics_lookup
+					ON network_metrics_new(host_id, service_name, collected_at)`,
+			); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 network_metrics rebuild failed: %w", err)
+			}
+			if _, err := tx.Exec(`DROP TABLE network_metrics`); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 drop network_metrics failed: %w", err)
+			}
+			if _, err := tx.Exec(`ALTER TABLE network_metrics_new RENAME TO network_metrics`); err != nil {
+				_ = tx.Rollback()
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 rename network_metrics failed: %w", err)
+			}
+
+			if err := tx.Commit(); err != nil {
+				_, _ = db.Exec(`PRAGMA foreign_keys = ON`)
+				return fmt.Errorf("migration v19->v20 commit failed: %w", err)
+			}
+			if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+				return fmt.Errorf("migration v19->v20 failed re-enabling foreign_keys: %w", err)
+			}
+
+			fromVersion = 20
+			if err := setSchemaVersion(db, fromVersion); err != nil {
+				return err
+			}
+			log.Printf("[INFO] Successfully migrated to schema version 20")
 
 		default:
 			return fmt.Errorf("no migration path from version %d", fromVersion)

@@ -88,6 +88,14 @@ Display order: System → Filesystem → Process → Program → Network → res
 - `internal/db/schema.go`
 - `internal/db/storage.go`
 
+## Related fix (schema v20)
+
+Program rows disappeared intermittently: Monit reports `<monitor>` as a bitmask
+(`4` = Waiting on `every N cycles` skip). The old `CHECK (monitor <= 2)` rejected
+those inserts; stale-service cleanup then deleted the Program services. Bridges
+also send `link_duplex=-1` (unknown), which failed `network_metrics` inserts.
+v20 rebuilds both CHECKs (`monitor <= 7`, `duplex IN (-1,0,1)`).
+
 ## Out of scope / follow-ups
 
 - Global status page (`/`) still host-level only; could show worst FS % later.

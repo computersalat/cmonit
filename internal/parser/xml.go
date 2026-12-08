@@ -255,10 +255,8 @@ type Service struct {
 	// 1 = hint available (check specific service type fields)
 	StatusHint int `xml:"status_hint"`
 
-	// Monitor indicates monitoring state
-	// 0 = not monitored
-	// 1 = monitored
-	// 2 = initializing
+	// Monitor is Monit's monitor-state bitmask:
+	// 0=off, 1=on, 2=init, 4=waiting (OR-combined; e.g. every-N skipped cycle → 4)
 	Monitor int `xml:"monitor"`
 
 	// MonitorMode indicates the monitoring mode
