@@ -59,6 +59,10 @@
                     <!-- Filesystem Info -->
                     <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                         <div>
+                            <div class="text-xs text-gray-500 uppercase mb-1">Mount</div>
+                            <div class="font-semibold font-mono">{{if .FilesystemData.Path}}{{.FilesystemData.Path}}{{else}}—{{end}}</div>
+                        </div>
+                        <div>
                             <div class="text-xs text-gray-500 uppercase mb-1">Filesystem Type</div>
                             <div class="font-semibold">{{.FilesystemData.FSType}}</div>
                         </div>

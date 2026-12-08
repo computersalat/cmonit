@@ -31,7 +31,7 @@ import (
 
 // currentSchemaVersion is the current database schema version.
 // Increment this when making schema changes that require migration.
-const currentSchemaVersion = 18
+const currentSchemaVersion = 19
 
 // SQL schema for the cmonit database
 //
@@ -379,6 +379,7 @@ const (
 	//   - id: Auto-incrementing integer
 	//   - host_id: Which host this metric is from
 	//   - service_name: Filesystem service name
+	//   - path: Mount/device path from Monit (or inferred when service name is a path)
 	//   - fs_type: Filesystem type (zfs, ext4, xfs, btrfs, etc.)
 	//   - fs_flags: Mount flags (ro, rw, noatime, etc.)
 	//   - mode: Directory permissions (octal)
@@ -403,6 +404,7 @@ const (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		host_id TEXT NOT NULL,
 		service_name TEXT NOT NULL,
+		path TEXT,
 		fs_type TEXT,
 		fs_flags TEXT,
 		mode TEXT,
@@ -1528,6 +1530,27 @@ func migrateSchema(db *sql.DB, fromVersion, toVersion int) error {
 				return err
 			}
 			log.Printf("[INFO] Successfully migrated to schema version 18")
+
+		case 18:
+			log.Printf("[INFO] Migrating from v18 to v19: Adding path column to filesystem_metrics")
+
+			// Fresh DBs already have path via createFilesystemMetricsTable.
+			var n int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('filesystem_metrics') WHERE name = 'path'`).Scan(&n); err != nil {
+				return fmt.Errorf("migration v18->v19 failed inspecting filesystem_metrics: %w", err)
+			}
+			if n == 0 {
+				if _, err := db.Exec(`ALTER TABLE filesystem_metrics ADD COLUMN path TEXT`); err != nil {
+					return fmt.Errorf("migration v18->v19 failed: %w", err)
+				}
+			}
+
+			fromVersion = 19
+			err := setSchemaVersion(db, fromVersion)
+			if err != nil {
+				return err
+			}
+			log.Printf("[INFO] Successfully migrated to schema version 19")
 
 		default:
 			return fmt.Errorf("no migration path from version %d", fromVersion)

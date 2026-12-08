@@ -418,6 +418,7 @@ func getHostDetailData(hostID string) (*DashboardData, error) {
 		log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
 		host.Services = []Service{}
 	}
+	host.ServiceGroups = buildServiceTypeGroups(host.Services)
 
 	// Adjust health status based on service failures
 	// If heartbeat shows offline (red), keep it red
@@ -742,6 +743,8 @@ func getServiceDetailData(hostID, serviceName string) (*ServiceDetailData, error
 		data.FilesystemData, err = getFilesystemMetrics(hostID, serviceName)
 		if err != nil {
 			log.Printf("[WARN] Failed to get filesystem metrics for %s/%s: %v", hostID, serviceName, err)
+		} else if data.FilesystemData != nil && data.FilesystemData.Path == "" {
+			data.FilesystemData.Path = resolveFilesystemMountPath(serviceName, "")
 		}
 	}
 
@@ -808,7 +811,7 @@ func getServiceDetailData(hostID, serviceName string) (*ServiceDetailData, error
 // getFilesystemMetrics retrieves the latest filesystem metrics for a service.
 func getFilesystemMetrics(hostID, serviceName string) (*FilesystemMetrics, error) {
 	const query = `
-		SELECT fs_type, fs_flags, mode, uid, gid,
+		SELECT path, fs_type, fs_flags, mode, uid, gid,
 		       block_percent, block_usage_mb, block_total_mb,
 		       inode_percent, inode_usage, inode_total,
 		       read_bytes_total, read_ops_total,
@@ -820,10 +823,11 @@ func getFilesystemMetrics(hostID, serviceName string) (*FilesystemMetrics, error
 	`
 
 	var fm FilesystemMetrics
-	var fsType, fsFlags, mode sql.NullString
+	var path, fsType, fsFlags, mode sql.NullString
 	var uid, gid sql.NullInt64
 
 	err := db.QueryRow(query, hostID, serviceName).Scan(
+		&path,
 		&fsType,
 		&fsFlags,
 		&mode,
@@ -845,6 +849,9 @@ func getFilesystemMetrics(hostID, serviceName string) (*FilesystemMetrics, error
 	}
 
 	// Convert nullable fields
+	if path.Valid {
+		fm.Path = path.String
+	}
 	if fsType.Valid {
 		fm.FSType = fsType.String
 	}

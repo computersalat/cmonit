@@ -152,94 +152,138 @@
                         </div>
                     </div>
 
-                    {{if $host.Services}}
-                    <table class="min-w-full">
-                        <thead>
-                            <tr class="border-b-2">
-                                <th class="text-left py-2 px-4">Service</th>
-                                <th class="text-left py-2 px-4">Type</th>
-                                <th class="text-left py-2 px-4">Status</th>
-                                <th class="text-left py-2 px-4">Monitor</th>
-                                <th class="text-right py-2 px-4">PID</th>
-                                <th class="text-right py-2 px-4">CPU</th>
-                                <th class="text-right py-2 px-4">Memory</th>
-                                <th class="text-left py-2 px-4">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {{range $service := $host.Services}}
-                            <tr class="border-b hover:bg-gray-50">
-                                <td class="py-2 px-4 font-medium">
-                                    <a href="/host/{{$host.ID}}/service/{{$service.Name}}" class="text-blue-600 hover:text-blue-800 hover:underline">
-                                        {{$service.Name}}
-                                    </a>
-                                </td>
-                                <td class="py-2 px-4 text-sm text-gray-600">{{$service.TypeName}}</td>
-                                <td class="py-2 px-4">
-                                    <span class="px-2 py-1 rounded text-xs {{if eq $service.Status 0}}bg-green-500{{else if eq $service.Status 2}}bg-yellow-500{{else if eq $service.Status 1}}bg-red-500{{else}}bg-gray-500{{end}} text-white">
-                                        {{$service.StatusMessage}}
-                                    </span>
-                                </td>
-                                <td class="py-2 px-4 text-sm">
-                                    {{if eq $service.Monitor 1}}
-                                    <span class="text-green-600">●</span> Yes
-                                    {{else}}
-                                    <span class="text-gray-400">○</span> No
-                                    {{end}}
-                                </td>
-                                <td class="py-2 px-4 text-right text-sm font-mono">
-                                    {{if $service.PID}}{{$service.PID}}{{else}}<span class="text-gray-400">-</span>{{end}}
-                                </td>
-                                <td class="py-2 px-4 text-right text-sm">
-                                    {{if $service.CPUPercent}}
-                                    <span class="{{if gt (deref $service.CPUPercent) 50.0}}text-red-600 font-semibold{{else if gt (deref $service.CPUPercent) 20.0}}text-yellow-600{{else}}text-gray-700{{end}}">
-                                        {{printf "%.1f" (deref $service.CPUPercent)}}%
-                                    </span>
-                                    {{else}}<span class="text-gray-400">-</span>{{end}}
-                                </td>
-                                <td class="py-2 px-4 text-right text-sm">
-                                    {{if $service.MemoryPercent}}
-                                    <span class="{{if gt (deref $service.MemoryPercent) 50.0}}text-red-600 font-semibold{{else if gt (deref $service.MemoryPercent) 20.0}}text-yellow-600{{else}}text-gray-700{{end}}">
-                                        {{printf "%.1f" (deref $service.MemoryPercent)}}%
-                                    </span>
-                                    {{if $service.MemoryKB}}
-                                    <span class="text-xs text-gray-500 block">{{printf "%.0f" (divf $service.MemoryKB 1024.0)}} MB</span>
-                                    {{end}}
-                                    {{else}}<span class="text-gray-400">-</span>{{end}}
-                                </td>
-                                <td class="py-2 px-4">
-                                    <div class="flex gap-1">
-                                        {{if eq $service.Type 3}}
-                                            <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'start')"
-                                                class="px-2 py-1 bg-green-500 hover:bg-green-600 text-white text-xs rounded" title="Start service">
-                                                ▶
-                                            </button>
-                                            <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'stop')"
-                                                class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white text-xs rounded" title="Stop service">
-                                                ■
-                                            </button>
-                                            <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'restart')"
-                                                class="px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded" title="Restart service">
-                                                ↻
-                                            </button>
+                    {{if $host.ServiceGroups}}
+                    <div class="space-y-3">
+                        {{range $group := $host.ServiceGroups}}
+                        <details class="border rounded-lg bg-white shadow-sm service-type-details" data-host-id="{{$host.ID}}" data-service-type="{{$group.Type}}" {{if or $group.HasIssue (eq $group.Type 0) (eq $group.Type 5)}}open{{end}}>
+                            <summary class="cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 rounded-lg">
+                                <span class="font-semibold text-gray-800">
+                                    {{$group.TypeName}}
+                                    <span class="ml-2 text-sm font-normal text-gray-500">({{$group.Count}})</span>
+                                </span>
+                                {{if $group.HasIssue}}
+                                <span class="px-2 py-0.5 rounded text-xs bg-yellow-500 text-white">issues</span>
+                                {{else}}
+                                <span class="px-2 py-0.5 rounded text-xs bg-green-500 text-white">ok</span>
+                                {{end}}
+                            </summary>
+                            <div class="px-2 pb-3 overflow-x-auto">
+                                <table class="min-w-full">
+                                    <thead>
+                                        <tr class="border-b-2 text-xs uppercase tracking-wide text-gray-500">
+                                            <th class="text-left py-2 px-3">Service</th>
+                                            <th class="text-left py-2 px-3">Status</th>
+                                            <th class="text-left py-2 px-3">Monitor</th>
+                                            {{if eq $group.Type 0}}
+                                            <th class="text-left py-2 px-3">Mount</th>
+                                            <th class="text-right py-2 px-3">Used %</th>
+                                            <th class="text-right py-2 px-3">Used / Free / Total</th>
+                                            {{else if eq $group.Type 3}}
+                                            <th class="text-right py-2 px-3">PID</th>
+                                            <th class="text-right py-2 px-3">CPU</th>
+                                            <th class="text-right py-2 px-3">Memory</th>
+                                            {{else if eq $group.Type 5}}
+                                            <th class="text-right py-2 px-3">Load 1/5/15</th>
+                                            <th class="text-right py-2 px-3">CPU</th>
+                                            <th class="text-right py-2 px-3">Memory</th>
+                                            <th class="text-right py-2 px-3">Swap</th>
+                                            {{else if eq $group.Type 7}}
+                                            <th class="text-right py-2 px-3">Exit</th>
+                                            <th class="text-left py-2 px-3">Output</th>
+                                            {{else if eq $group.Type 8}}
+                                            <th class="text-left py-2 px-3">Link</th>
+                                            <th class="text-right py-2 px-3">Speed</th>
+                                            <th class="text-right py-2 px-3">RX / TX</th>
+                                            {{end}}
+                                            <th class="text-left py-2 px-3">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {{range $service := $group.Services}}
+                                        <tr class="border-b hover:bg-gray-50">
+                                            <td class="py-2 px-3 font-medium">
+                                                <a href="/host/{{$host.ID}}/service/{{$service.Name}}" class="text-blue-600 hover:text-blue-800 hover:underline">{{$service.Name}}</a>
+                                            </td>
+                                            <td class="py-2 px-3">
+                                                <span class="px-2 py-1 rounded text-xs {{if eq $service.Status 0}}bg-green-500{{else if eq $service.Status 2}}bg-yellow-500{{else if eq $service.Status 1}}bg-red-500{{else}}bg-gray-500{{end}} text-white">{{$service.StatusMessage}}</span>
+                                            </td>
+                                            <td class="py-2 px-3 text-sm">
+                                                {{if eq $service.Monitor 1}}<span class="text-green-600">●</span> Yes{{else}}<span class="text-gray-400">○</span> No{{end}}
+                                            </td>
+                                            {{if eq $group.Type 0}}
+                                            <td class="py-2 px-3 text-sm font-mono">
+                                                {{if $service.MountPath}}{{$service.MountPath}}{{else}}<span class="text-gray-400">—</span>{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.BlockPercent}}
+                                                <span class="{{if ge (deref $service.BlockPercent) 90.0}}text-red-600 font-semibold{{else if ge (deref $service.BlockPercent) 80.0}}text-yellow-600{{else}}text-gray-700{{end}}">{{printf "%.1f" (deref $service.BlockPercent)}}%</span>
+                                                {{else}}<span class="text-gray-400">—</span>{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm text-gray-600">
+                                                {{if and $service.BlockUsageMB $service.BlockTotalMB}}
+                                                {{printf "%.1f" (divf (deref $service.BlockUsageMB) 1024.0)}} /
+                                                {{printf "%.1f" (divf (sub (deref $service.BlockTotalMB) (deref $service.BlockUsageMB)) 1024.0)}} /
+                                                {{printf "%.1f" (divf (deref $service.BlockTotalMB) 1024.0)}} GB
+                                                {{else}}<span class="text-gray-400">—</span>{{end}}
+                                            </td>
+                                            {{else if eq $group.Type 3}}
+                                            <td class="py-2 px-3 text-right text-sm font-mono">{{if $service.PID}}{{$service.PID}}{{else}}—{{end}}</td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.CPUPercent}}<span class="{{if gt (deref $service.CPUPercent) 50.0}}text-red-600 font-semibold{{else if gt (deref $service.CPUPercent) 20.0}}text-yellow-600{{else}}text-gray-700{{end}}">{{printf "%.1f" (deref $service.CPUPercent)}}%</span>{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.MemoryPercent}}
+                                                <span class="{{if gt (deref $service.MemoryPercent) 50.0}}text-red-600 font-semibold{{else if gt (deref $service.MemoryPercent) 20.0}}text-yellow-600{{else}}text-gray-700{{end}}">{{printf "%.1f" (deref $service.MemoryPercent)}}%</span>
+                                                {{if $service.MemoryKB}}<span class="text-xs text-gray-500 block">{{printf "%.0f" (divf $service.MemoryKB 1024.0)}} MB</span>{{end}}
+                                                {{else}}—{{end}}
+                                            </td>
+                                            {{else if eq $group.Type 5}}
+                                            <td class="py-2 px-3 text-right text-sm font-mono">
+                                                {{if $service.Load1Min}}{{printf "%.2f" (deref $service.Load1Min)}} / {{printf "%.2f" (deref $service.Load5Min)}} / {{printf "%.2f" (deref $service.Load15Min)}}{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.CPUPercent}}{{printf "%.1f" (deref $service.CPUPercent)}}%{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.MemoryPercent}}{{printf "%.1f" (deref $service.MemoryPercent)}}%{{if $service.MemoryKB}} <span class="text-xs text-gray-500">{{printf "%.0f" (divf $service.MemoryKB 1024.0)}} MB</span>{{end}}{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">
+                                                {{if $service.SwapPercent}}{{printf "%.1f" (deref $service.SwapPercent)}}%{{else}}—{{end}}
+                                            </td>
+                                            {{else if eq $group.Type 7}}
+                                            <td class="py-2 px-3 text-right text-sm font-mono">
+                                                {{if $service.ExitStatus}}{{if eq (derefInt $service.ExitStatus) 0}}<span class="text-green-600">0</span>{{else}}<span class="text-red-600 font-semibold">{{derefInt $service.ExitStatus}}</span>{{end}}{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-sm text-gray-600 font-mono truncate max-w-md" title="{{$service.ProgramOutput}}">{{if $service.ProgramOutput}}{{$service.ProgramOutput}}{{else}}—{{end}}</td>
+                                            {{else if eq $group.Type 8}}
+                                            <td class="py-2 px-3 text-sm">
+                                                {{if $service.LinkState}}{{if eq (derefInt $service.LinkState) 1}}<span class="text-green-600">up</span>{{else}}<span class="text-red-600">down</span>{{end}}{{else}}—{{end}}
+                                            </td>
+                                            <td class="py-2 px-3 text-right text-sm">{{formatBitRate $service.LinkSpeed}}</td>
+                                            <td class="py-2 px-3 text-right text-sm font-mono">{{formatByteRate $service.DownloadBytesNow}} / {{formatByteRate $service.UploadBytesNow}}</td>
+                                            {{end}}
+                                            <td class="py-2 px-3">
+                                                <div class="flex gap-1">
+                                                    {{if eq $service.Type 3}}
+                                                    <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'start')" class="px-2 py-1 bg-green-500 hover:bg-green-600 text-white text-xs rounded" title="Start">▶</button>
+                                                    <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'stop')" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white text-xs rounded" title="Stop">■</button>
+                                                    <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'restart')" class="px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded" title="Restart">↻</button>
+                                                    {{end}}
+                                                    {{if eq $service.Monitor 1}}
+                                                    <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'unmonitor')" class="px-2 py-1 bg-gray-500 hover:bg-gray-600 text-white text-xs rounded" title="Unmonitor">⊘</button>
+                                                    {{else}}
+                                                    <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'monitor')" class="px-2 py-1 bg-green-500 hover:bg-green-600 text-white text-xs rounded" title="Monitor">⊙</button>
+                                                    {{end}}
+                                                </div>
+                                            </td>
+                                        </tr>
                                         {{end}}
-                                        {{if eq $service.Monitor 1}}
-                                            <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'unmonitor')"
-                                                class="px-2 py-1 bg-gray-500 hover:bg-gray-600 text-white text-xs rounded" title="Disable monitoring">
-                                                ⊘
-                                            </button>
-                                        {{else}}
-                                            <button onclick="executeAction('{{$host.ID}}', '{{$service.Name}}', 'monitor')"
-                                                class="px-2 py-1 bg-green-500 hover:bg-green-600 text-white text-xs rounded" title="Enable monitoring">
-                                                ⊙
-                                            </button>
-                                        {{end}}
-                                    </div>
-                                </td>
-                            </tr>
-                            {{end}}
-                        </tbody>
-                    </table>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                        {{end}}
+                    </div>
                     {{else}}
                     <p class="text-gray-500 text-center py-4">No services</p>
                     {{end}}
@@ -694,6 +738,22 @@
             alert('Failed to execute action: ' + error.message);
         }
     }
+
+    // Remember which service-type tables the user opened/closed across refresh.
+    (function persistServiceTypeDetails() {
+        const keyFor = (el) => `cmonit:details:${el.dataset.hostId}:${el.dataset.serviceType}`;
+        document.querySelectorAll('details.service-type-details').forEach((el) => {
+            const saved = sessionStorage.getItem(keyFor(el));
+            if (saved === '1') {
+                el.open = true;
+            } else if (saved === '0') {
+                el.open = false;
+            }
+            el.addEventListener('toggle', () => {
+                sessionStorage.setItem(keyFor(el), el.open ? '1' : '0');
+            });
+        });
+    })();
 
     // Auto-refresh page every 60 seconds
     setInterval(function() {

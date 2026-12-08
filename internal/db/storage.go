@@ -11,6 +11,7 @@ import (
 	"database/sql" // SQL database interface
 	"fmt"          // Formatted I/O
 	"log"          // Logging
+	"strings"      // Path prefix checks
 	"time"         // Time operations
 
 	"github.com/ocochard/cmonit/internal/parser" // Our XML parser
@@ -1251,13 +1252,13 @@ func StoreFilesystemMetrics(db queryer, hostID string, service *parser.Service) 
 	// We store all filesystem data in one row for efficient querying
 	query := `
 		INSERT INTO filesystem_metrics (
-			host_id, service_name, fs_type, fs_flags, mode, uid, gid,
+			host_id, service_name, path, fs_type, fs_flags, mode, uid, gid,
 			block_percent, block_usage_mb, block_total_mb,
 			inode_percent, inode_usage, inode_total,
 			read_bytes_total, read_ops_total,
 			write_bytes_total, write_ops_total,
 			collected_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
 	// Get UID and GID from the service fields (these might be used for file system too)
@@ -1269,9 +1270,25 @@ func StoreFilesystemMetrics(db queryer, hostID string, service *parser.Service) 
 		gid = *service.GID
 	}
 
+	// Prefer explicit <path> from XML. Otherwise infer from the service name:
+	// Monit forbids names starting with '/', so agents typically use
+	// "check filesystem srv with path /srv" (or "root" for "/").
+	fsPath := getString(service.Path)
+	if fsPath == "" {
+		switch {
+		case strings.HasPrefix(service.Name, "/"):
+			fsPath = service.Name
+		case service.Name == "root":
+			fsPath = "/"
+		case service.Name != "" && !strings.ContainsAny(service.Name, "/ \t"):
+			fsPath = "/" + service.Name
+		}
+	}
+
 	_, err := db.Exec(query,
 		hostID,
 		service.Name,
+		fsPath,
 		getString(service.FSType),
 		getString(service.FSFlags),
 		getString(service.FSMode),

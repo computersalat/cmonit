@@ -53,7 +53,8 @@ type HostWithServices struct {
 	SystemUptime  *int64    // System uptime in seconds
 	Boottime      *int64    // Unix timestamp of last boot
 	LastSeen      time.Time // Last successful update
-	Services      []Service // All services on this host
+	Services      []Service // All services on this host (flat; used by graphs)
+	ServiceGroups []ServiceTypeGroup // Services grouped by Monit type for overview tables
 	IsStale       bool      // True if not seen in 5+ minutes (deprecated, use HealthStatus)
 	PollInterval  int       // Monit poll interval in seconds
 	HealthStatus  string    // Host health status: "green", "yellow", "red"
@@ -61,6 +62,17 @@ type HostWithServices struct {
 	HealthLabel   string    // Health status label: "Healthy", "Warning", "Offline"
 	LastSeenText  string    // Human-readable "last seen" text (e.g., "5 minutes ago")
 	Description   string    // User-defined HTML description/notes for this host
+}
+
+// ServiceTypeGroup holds services of one Monit type for the host overview.
+//
+// The dashboard renders one collapsible table per group with type-specific columns.
+type ServiceTypeGroup struct {
+	Type     int       // Monit service type (0=filesystem, 3=process, …)
+	TypeName string    // Human-readable type name
+	Services []Service // Services of this type
+	HasIssue bool      // True if any service status != OK (table opens by default)
+	Count    int       // len(Services)
 }
 
 // Service represents a monitored service.
@@ -76,9 +88,27 @@ type Service struct {
 	Monitor       int       // 0=not monitored, 1=monitored
 	PID           *int      // Process ID (for process services)
 	CPUPercent    *float64  // CPU usage % (for process services)
-	MemoryPercent *float64  // Memory usage % (for process services)
-	MemoryKB      *int64    // Memory usage in KB (for process services)
-	CollectedAt   time.Time // When metrics were last collected
+	MemoryPercent *float64  // Memory usage % (for process / system services)
+	MemoryKB      *int64    // Memory usage in KB (for process / system services)
+	// Filesystem metrics (type 0) — latest row from filesystem_metrics.
+	MountPath    string   // Mount/device path (from metrics.path or service name)
+	BlockPercent *float64 // Disk usage %
+	BlockUsageMB *float64 // Used space in MB
+	BlockTotalMB *float64 // Total space in MB
+	// System metrics (type 5) — from latest_metrics.
+	Load1Min  *float64
+	Load5Min  *float64
+	Load15Min *float64
+	SwapPercent *float64
+	// Program metrics (type 7) — from program_metrics.
+	ExitStatus    *int
+	ProgramOutput string // Truncated last program output
+	// Network metrics (type 8) — from network_metrics (may be empty).
+	LinkState        *int
+	LinkSpeed        *int64 // bits per second
+	DownloadBytesNow *int64 // bytes/s
+	UploadBytesNow   *int64 // bytes/s
+	CollectedAt      time.Time // When metrics were last collected
 }
 
 // StatusData holds data for the main status overview page.
@@ -143,6 +173,7 @@ type ServiceDetailData struct {
 
 // FilesystemMetrics holds filesystem service metrics.
 type FilesystemMetrics struct {
+	Path            string  // Mount/device path (may be empty on older agents)
 	FSType          string  // Filesystem type (e.g., "zfs", "ext4")
 	FSFlags         string  // Mount flags
 	Mode            string  // Permissions mode
@@ -392,6 +423,50 @@ func InitTemplates() error {
 			}
 			return *f
 		},
+		"derefInt": func(i *int) int {
+			if i == nil {
+				return 0
+			}
+			return *i
+		},
+		"derefInt64": func(i *int64) int64 {
+			if i == nil {
+				return 0
+			}
+			return *i
+		},
+		"formatBitRate": func(bps *int64) string {
+			if bps == nil {
+				return "—"
+			}
+			v := float64(*bps)
+			switch {
+			case v >= 1e9:
+				return fmt.Sprintf("%.1f Gbit/s", v/1e9)
+			case v >= 1e6:
+				return fmt.Sprintf("%.0f Mbit/s", v/1e6)
+			case v >= 1e3:
+				return fmt.Sprintf("%.0f kbit/s", v/1e3)
+			default:
+				return fmt.Sprintf("%.0f bit/s", v)
+			}
+		},
+		"formatByteRate": func(bps *int64) string {
+			if bps == nil {
+				return "—"
+			}
+			v := float64(*bps)
+			switch {
+			case v >= 1<<30:
+				return fmt.Sprintf("%.1f GiB/s", v/float64(1<<30))
+			case v >= 1<<20:
+				return fmt.Sprintf("%.1f MiB/s", v/float64(1<<20))
+			case v >= 1<<10:
+				return fmt.Sprintf("%.1f KiB/s", v/float64(1<<10))
+			default:
+				return fmt.Sprintf("%.0f B/s", v)
+			}
+		},
 		"renderMarkdown": func(s string) template.HTML {
 			// Configure HTML renderer with security options
 			htmlFlags := html.CommonFlags | html.HrefTargetBlank
@@ -571,6 +646,7 @@ func getDashboardData() (*DashboardData, error) {
 			log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
 			host.Services = []Service{} // Empty slice
 		}
+		host.ServiceGroups = buildServiceTypeGroups(host.Services)
 
 		// Append this host to the slice
 		//
@@ -652,6 +728,8 @@ func getServicesForHost(hostID string) ([]Service, error) {
 		// Convert numeric status to human-readable string and color
 		svc.StatusName, svc.StatusColor = getServiceStatusInfo(svc.Status)
 
+		enrichServiceOverviewMetrics(hostID, &svc)
+
 		services = append(services, svc)
 	}
 
@@ -660,6 +738,124 @@ func getServicesForHost(hostID string) ([]Service, error) {
 	}
 
 	return services, nil
+}
+
+// enrichServiceOverviewMetrics attaches type-specific latest metrics so the
+// host overview can show useful columns without opening the detail page.
+func enrichServiceOverviewMetrics(hostID string, svc *Service) {
+	switch svc.Type {
+	case 0: // Filesystem
+		if fm, err := getFilesystemMetrics(hostID, svc.Name); err == nil && fm != nil {
+			bp, bu, bt := fm.BlockPercent, fm.BlockUsageMB, fm.BlockTotalMB
+			svc.BlockPercent = &bp
+			svc.BlockUsageMB = &bu
+			svc.BlockTotalMB = &bt
+			svc.MountPath = resolveFilesystemMountPath(svc.Name, fm.Path)
+		} else {
+			svc.MountPath = resolveFilesystemMountPath(svc.Name, "")
+		}
+	case 5: // System
+		if sm, err := getSystemMetricsForService(hostID, svc.Name); err == nil && sm != nil {
+			l1, l5, l15 := sm.Load1Min, sm.Load5Min, sm.Load15Min
+			svc.Load1Min, svc.Load5Min, svc.Load15Min = &l1, &l5, &l15
+			mp, sp := sm.MemoryPercent, sm.SwapPercent
+			svc.MemoryPercent, svc.SwapPercent = &mp, &sp
+			mk := sm.MemoryKB
+			svc.MemoryKB = &mk
+			// Approximate "CPU %" for overview as user+system (common glance value).
+			cpu := sm.CPUUser + sm.CPUSystem
+			svc.CPUPercent = &cpu
+		}
+	case 7: // Program
+		if pm, err := getProgramMetrics(hostID, svc.Name); err == nil && pm != nil {
+			es := pm.ExitStatus
+			svc.ExitStatus = &es
+			svc.ProgramOutput = truncateRunes(pm.Output, 80)
+		}
+	case 8: // Network
+		if nm, err := getNetworkMetrics(hostID, svc.Name); err == nil && nm != nil {
+			ls, spd := nm.LinkState, nm.LinkSpeed
+			rx, tx := nm.DownloadBytesNow, nm.UploadBytesNow
+			svc.LinkState, svc.LinkSpeed = &ls, &spd
+			svc.DownloadBytesNow, svc.UploadBytesNow = &rx, &tx
+		}
+	}
+}
+
+// resolveFilesystemMountPath picks the best available mount path for overview.
+// Prefer the stored metrics path; otherwise derive from the service name:
+//   - "/srv" (if agents could use a path name)
+//   - "root" → "/"
+//   - "srv" / "var" / "xsrv" → "/srv" etc. (Monit forbids leading '/' in names)
+func resolveFilesystemMountPath(serviceName, storedPath string) string {
+	if storedPath != "" {
+		return storedPath
+	}
+	if strings.HasPrefix(serviceName, "/") {
+		return serviceName
+	}
+	if serviceName == "root" {
+		return "/"
+	}
+	// Single path segment used as check name (no slash, no spaces).
+	if serviceName != "" && !strings.ContainsAny(serviceName, "/ \t") {
+		return "/" + serviceName
+	}
+	return ""
+}
+
+// overviewTypeOrder prefers the types operators glance at first.
+var overviewTypeOrder = []int{5, 0, 3, 7, 8, 2, 4, 1, 6}
+
+// buildServiceTypeGroups groups services into collapsible overview tables.
+func buildServiceTypeGroups(services []Service) []ServiceTypeGroup {
+	byType := map[int][]Service{}
+	for _, svc := range services {
+		byType[svc.Type] = append(byType[svc.Type], svc)
+	}
+
+	seen := map[int]bool{}
+	var groups []ServiceTypeGroup
+	appendGroup := func(t int) {
+		svcs, ok := byType[t]
+		if !ok || len(svcs) == 0 || seen[t] {
+			return
+		}
+		seen[t] = true
+		g := ServiceTypeGroup{
+			Type:     t,
+			TypeName: getServiceTypeName(t),
+			Services: svcs,
+			Count:    len(svcs),
+		}
+		for _, s := range svcs {
+			if s.Status != 0 {
+				g.HasIssue = true
+				break
+			}
+		}
+		groups = append(groups, g)
+	}
+
+	for _, t := range overviewTypeOrder {
+		appendGroup(t)
+	}
+	// Any unexpected types not listed above.
+	for t := range byType {
+		appendGroup(t)
+	}
+	return groups
+}
+
+func truncateRunes(s string, max int) string {
+	if max <= 0 || s == "" {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
 }
 
 // =============================================================================

@@ -163,6 +163,8 @@ The XML body contains the monit status:
       </write>
 
       <!-- Filesystem service specific fields (Type 0) -->
+      <!-- path is shown in Monit HTML but often omitted from collector XML (Monit 6.x) -->
+      <path><mount-or-device-path></path>
       <fstype><type></fstype>
       <fsflags><flags></fsflags>
       <mode><octal-mode></mode>
