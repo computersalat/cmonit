@@ -146,7 +146,7 @@
                             </div>
                         </div>
                         <div class="bg-gray-50 p-4 rounded">
-                            <div style="position: relative; height: 250px;">
+                            <div style="position: relative; width: 100%; height: 250px;">
                                 <canvas id="availability-chart-{{$host.ID}}"></canvas>
                             </div>
                         </div>
@@ -647,8 +647,9 @@
             },
             options: {
                 responsive: true,
-                maintainAspectRatio: true,
-                aspectRatio: 3,
+                // Fill the parent box (width:100% × height:250px); aspectRatio
+                // would otherwise cap width at ~height×ratio (~750px).
+                maintainAspectRatio: false,
                 plugins: {
                     legend: { display: false },
                     tooltip: {
@@ -678,7 +679,9 @@
                     x: {
                         ticks: {
                             maxRotation: 45,
-                            minRotation: 45
+                            minRotation: 45,
+                            autoSkip: true,
+                            maxTicksLimit: 24
                         }
                     }
                 }
