@@ -116,3 +116,21 @@ func TestPruneNetworkMetricsKeepsCutoff(t *testing.T) {
 		t.Fatal("sample at cutoff was deleted")
 	}
 }
+
+func TestStoreNetworkMetricsKeepsTrafficWhenSpeedIsUnknown(t *testing.T) {
+	d := openFresh(t)
+	link := &parser.NetworkLink{State: 1, Speed: -1, Duplex: -1}
+	link.Download.Bytes.Total = 12345
+	link.Upload.Bytes.Total = 54321
+	service := &parser.Service{Name: "eth0", Type: 8, Link: link}
+	if err := StoreNetworkMetrics(d, "h1", service); err != nil {
+		t.Fatal(err)
+	}
+	var speed, rx, tx int64
+	if err := d.QueryRow(`SELECT link_speed, download_bytes_total, upload_bytes_total FROM network_metrics`).Scan(&speed, &rx, &tx); err != nil {
+		t.Fatal(err)
+	}
+	if speed != 0 || rx != 12345 || tx != 54321 {
+		t.Fatalf("stored speed/rx/tx = %d/%d/%d, want 0/12345/54321", speed, rx, tx)
+	}
+}

@@ -1359,6 +1359,10 @@ func StoreNetworkMetrics(db queryer, hostID string, service *parser.Service) err
 	// Get the collection timestamp
 	collectedAt := service.GetCollectedTime().UTC().Format(networkCollectedAtFormat)
 
+	// Monit reports a negative speed when link capacity is unknown.
+	// Store it as zero so SQLite still accepts the traffic counters.
+	linkSpeed := max(service.Link.Speed, 0)
+
 	// Insert network metrics into the database
 	//
 	// Using INSERT (not INSERT OR REPLACE) because:
@@ -1383,7 +1387,7 @@ func StoreNetworkMetrics(db queryer, hostID string, service *parser.Service) err
 		hostID,
 		service.Name,
 		service.Link.State,
-		service.Link.Speed,
+		linkSpeed,
 		service.Link.Duplex,
 		service.Link.Download.Packets.Now,
 		service.Link.Download.Packets.Total,
@@ -1406,7 +1410,7 @@ func StoreNetworkMetrics(db queryer, hostID string, service *parser.Service) err
 
 	if debugMode {
 		// Convert speed from bits/sec to Mbps for display
-		speedMbps := float64(service.Link.Speed) / 1000000
+		speedMbps := float64(linkSpeed) / 1000000
 		duplexStr := "half-duplex"
 		if service.Link.Duplex == 1 {
 			duplexStr = "full-duplex"
