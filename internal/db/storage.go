@@ -538,9 +538,14 @@ func PruneOldData(db *sql.DB, retentionDays int) error {
 		return fmt.Errorf("failed to prune alert_log: %w", err)
 	}
 
+	networkDeleted, err := pruneNetworkMetrics(db, cutoff)
+	if err != nil {
+		return fmt.Errorf("failed to prune network_metrics: %w", err)
+	}
+
 	if debugMode {
 		eventsDeleted, _ := eventsResult.RowsAffected()
-		log.Printf("[DEBUG] Pruned %d metrics rows and %d events rows older than %s", metricsDeleted, eventsDeleted, cutoff.Format(time.RFC3339))
+		log.Printf("[DEBUG] Pruned %d metrics rows, %d network_metrics rows and %d events rows older than %s", metricsDeleted, networkDeleted, eventsDeleted, cutoff.Format(time.RFC3339))
 	}
 
 	return nil
@@ -1352,7 +1357,7 @@ func StoreNetworkMetrics(db queryer, hostID string, service *parser.Service) err
 	}
 
 	// Get the collection timestamp
-	collectedAt := service.GetCollectedTime()
+	collectedAt := service.GetCollectedTime().UTC().Format(networkCollectedAtFormat)
 
 	// Insert network metrics into the database
 	//

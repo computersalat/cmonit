@@ -94,7 +94,8 @@ database = "/var/db/cmonit/cmonit.db"
 # Default: "/var/run/cmonit/cmonit.pid"
 pidfile = "/var/run/cmonit/cmonit.pid"
 
-# Metrics/events retention in days (hourly prune). Default: 30
+# Retention for metrics (including network samples) and events in days.
+# Pruned on startup and hourly. Default: 30
 # retention_days = 30
 
 # SQLite connection pool size. Default: 10

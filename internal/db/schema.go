@@ -33,7 +33,7 @@ import (
 
 // currentSchemaVersion is the current database schema version.
 // Increment this when making schema changes that require migration.
-const currentSchemaVersion = 20
+const currentSchemaVersion = 21
 
 // SQL schema for the cmonit database
 //
@@ -494,6 +494,10 @@ const (
 	createNetworkMetricsIndex = `
 	CREATE INDEX IF NOT EXISTS idx_network_metrics_lookup
 		ON network_metrics(host_id, service_name, collected_at);`
+
+	createNetworkMetricsRetentionIndex = `
+	CREATE INDEX IF NOT EXISTS idx_network_metrics_retention
+		ON network_metrics(collected_at);`
 
 	// createFileMetricsTable creates the file_metrics table
 	//
@@ -969,6 +973,10 @@ func InitDB(dbPath string, opts ...DBOptions) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("failed to create network_metrics index: %w", err)
 	}
+	if _, err := db.Exec(createNetworkMetricsRetentionIndex); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to create network_metrics retention index: %w", err)
+	}
 
 	// Create file_metrics table
 	_, err = db.Exec(createFileMetricsTable)
@@ -1092,7 +1100,7 @@ func getSchemaVersion(db *sql.DB) (int, error) {
 //
 // Returns:
 //   - error: nil if successful, error if update failed
-func setSchemaVersion(db *sql.DB, version int) error {
+func setSchemaVersion(db queryer, version int) error {
 	_, err := db.Exec("INSERT OR REPLACE INTO schema_version (version) VALUES (?)", version)
 	if err != nil {
 		return fmt.Errorf("failed to set schema version: %w", err)
@@ -1691,6 +1699,12 @@ func migrateSchema(db *sql.DB, fromVersion, toVersion int) error {
 				return err
 			}
 			log.Printf("[INFO] Successfully migrated to schema version 20")
+
+		case 20:
+			if err := migrateNetworkMetricsRetention(db); err != nil {
+				return fmt.Errorf("migration v20->v21: %w", err)
+			}
+			fromVersion = 21
 
 		default:
 			return fmt.Errorf("no migration path from version %d", fromVersion)
