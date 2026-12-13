@@ -57,6 +57,12 @@ SQLite via `modernc.org/sqlite`. The driver name is `"sqlite"`, not `"sqlite3"`.
 - Don't hardcode internal hostnames (e.g. the deploy host) in source or test files.
 - `docs/api.md` documents the HTTP API; update it when endpoints change.
 
+### Main status view sorting
+
+- Default to **Host ascending** when no valid sort choice is saved.
+- Keep the selected column and direction across manual and automatic reloads in the same tab. On load, apply the saved sort without toggling its direction.
+- When selecting **Status**, show critical hosts and warnings first. Within each status, always sort by hostname ascending, even when reversing the primary sort. Apply this tie-breaker explicitly; the server's row order can change between refreshes.
+
 ## Communication Style
 
 Use direct, technical language. Avoid:
