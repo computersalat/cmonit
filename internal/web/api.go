@@ -26,9 +26,9 @@ import (
 // JSON field names use lowercase for consistency with JavaScript conventions.
 type MetricsResponse struct {
 	// Host information
-	HostID   string `json:"host_id"`   // Unique host identifier
-	Hostname string `json:"hostname"`  // Human-readable hostname
-	Service  string `json:"service"`   // Service name (e.g., "bigone" for system)
+	HostID   string `json:"host_id"`  // Unique host identifier
+	Hostname string `json:"hostname"` // Human-readable hostname
+	Service  string `json:"service"`  // Service name (e.g., "bigone" for system)
 
 	// Time range information
 	StartTime time.Time `json:"start_time"` // Start of time range
@@ -68,7 +68,8 @@ type MetricPoint struct {
 // HandleMetricsAPI serves metrics data as JSON.
 //
 // URL format:
-//   /api/metrics?host_id=xxx&service=xxx&range=1h
+//
+//	/api/metrics?host_id=xxx&service=xxx&range=1h
 //
 // Query parameters:
 //   - host_id (required): Host identifier
@@ -334,15 +335,16 @@ func parseTimeRange(rangeStr string) (time.Duration, error) {
 // This is sent by the frontend JavaScript when a user clicks an action button.
 //
 // Example JSON:
-//   {
-//     "host_id": "bigone-1763842004",
-//     "service": "nginx",
-//     "action": "restart"
-//   }
+//
+//	{
+//	  "host_id": "bigone-1763842004",
+//	  "service": "nginx",
+//	  "action": "restart"
+//	}
 type ActionRequest struct {
-	HostID  string `json:"host_id"`  // Host identifier
-	Service string `json:"service"`  // Service name
-	Action  string `json:"action"`   // Action to perform (start, stop, restart, monitor, unmonitor)
+	HostID  string `json:"host_id"` // Host identifier
+	Service string `json:"service"` // Service name
+	Action  string `json:"action"`  // Action to perform (start, stop, restart, monitor, unmonitor)
 }
 
 // ActionResponse represents the response from an action request.
@@ -350,16 +352,18 @@ type ActionRequest struct {
 // This is returned to the frontend to indicate success or failure.
 //
 // Example JSON success:
-//   {
-//     "success": true,
-//     "message": "Action 'restart' successfully sent to service 'nginx' on host 'bigone'"
-//   }
+//
+//	{
+//	  "success": true,
+//	  "message": "Action 'restart' successfully sent to service 'nginx' on host 'bigone'"
+//	}
 //
 // Example JSON failure:
-//   {
-//     "success": false,
-//     "message": "Failed to execute action: invalid action 'foo'"
-//   }
+//
+//	{
+//	  "success": false,
+//	  "message": "Failed to execute action: invalid action 'foo'"
+//	}
 type ActionResponse struct {
 	Success bool   `json:"success"` // Whether the action succeeded
 	Message string `json:"message"` // Human-readable message
@@ -368,20 +372,23 @@ type ActionResponse struct {
 // HandleActionAPI handles requests to perform actions on services.
 //
 // URL format:
-//   POST /api/action
+//
+//	POST /api/action
 //
 // Request body (JSON):
-//   {
-//     "host_id": "bigone-1763842004",
-//     "service": "nginx",
-//     "action": "restart"
-//   }
+//
+//	{
+//	  "host_id": "bigone-1763842004",
+//	  "service": "nginx",
+//	  "action": "restart"
+//	}
 //
 // Response (JSON):
-//   {
-//     "success": true,
-//     "message": "Action successfully sent"
-//   }
+//
+//	{
+//	  "success": true,
+//	  "message": "Action successfully sent"
+//	}
 //
 // This endpoint:
 // 1. Parses the JSON request
@@ -544,7 +551,8 @@ func respondJSON(w http.ResponseWriter, data interface{}, statusCode int) {
 // HandleRemoteHostMetricsAPI serves response time metrics for remote host services.
 //
 // URL format:
-//   /api/remote-metrics?host_id=xxx&service=xxx&range=1h
+//
+//	/api/remote-metrics?host_id=xxx&service=xxx&range=1h
 //
 // Query parameters:
 //   - host_id (required): Host identifier
@@ -738,8 +746,8 @@ func getRemoteHostMetricsForGraph(hostID, service string, startTime, endTime tim
 
 // UpdateDescriptionRequest represents the JSON request for updating host description.
 type UpdateDescriptionRequest struct {
-	HostID      string `json:"host_id"`      // Host identifier
-	Description string `json:"description"`  // HTML description content
+	HostID      string `json:"host_id"`     // Host identifier
+	Description string `json:"description"` // HTML description content
 }
 
 // UpdateDescriptionResponse represents the JSON response for description updates.
@@ -751,19 +759,22 @@ type UpdateDescriptionResponse struct {
 // HandleUpdateDescription handles POST requests to update a host's description.
 //
 // URL format:
-//   POST /api/host/description
+//
+//	POST /api/host/description
 //
 // Request body (JSON):
-//   {
-//     "host_id": "host-identifier",
-//     "description": "<p>HTML content here</p>"
-//   }
+//
+//	{
+//	  "host_id": "host-identifier",
+//	  "description": "<p>HTML content here</p>"
+//	}
 //
 // Response (JSON):
-//   {
-//     "success": true,
-//     "message": "Description updated successfully"
-//   }
+//
+//	{
+//	  "success": true,
+//	  "message": "Description updated successfully"
+//	}
 //
 // This endpoint allows users to add custom HTML notes/descriptions for each host.
 // HTML content is allowed to support rich formatting (lists, links, etc.).
@@ -899,7 +910,17 @@ func HandleHostGroupsAPI(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[ERROR] Failed to scan hostgroup row: %v", err)
 			continue
 		}
+		groups = append(groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("[ERROR] Failed to read hostgroups: %v", err)
+		respondJSON(w, map[string]string{"error": "Failed to query hostgroups"}, http.StatusInternalServerError)
+		return
+	}
 
+	// Release the group query's connection before looking up its members.
+	for i := range groups {
+		group := &groups[i]
 		// Query hostnames for this group
 		hostnameQuery := `
 			SELECT h.hostname
@@ -924,7 +945,6 @@ func HandleHostGroupsAPI(w http.ResponseWriter, r *http.Request) {
 		hostnameRows.Close()
 
 		group.Hostnames = hostnames
-		groups = append(groups, group)
 	}
 
 	respondJSON(w, HostGroupsResponse{Groups: groups}, http.StatusOK)

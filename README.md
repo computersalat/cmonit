@@ -193,6 +193,15 @@ See `cmonit.conf.sample` for a fully documented configuration file.
   -db string
         Database file path (default "/var/db/cmonit/cmonit.db")
 
+  -db-max-open-conns int
+        SQLite max open connections (default 10; set 1 to serialize writes)
+
+  -db-busy-timeout-ms int
+        SQLite busy_timeout in ms before SQLITE_BUSY (default 5000)
+
+  -retention-days int
+        Days of metrics/events history to keep (default 30)
+
   -pidfile string
         PID file path (default "/var/run/cmonit/cmonit.pid")
 

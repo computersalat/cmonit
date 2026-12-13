@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -214,6 +215,73 @@ func openFresh(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	return d
+}
+
+func TestResolveDBOptionsDefaultsAndOverrides(t *testing.T) {
+	d := resolveDBOptions()
+	if d.MaxOpenConns != DefaultMaxOpenConns || d.BusyTimeoutMs != DefaultBusyTimeoutMs {
+		t.Fatalf("defaults = %+v, want max=%d busy=%d", d, DefaultMaxOpenConns, DefaultBusyTimeoutMs)
+	}
+	o := resolveDBOptions(DBOptions{MaxOpenConns: 1, BusyTimeoutMs: 30000})
+	if o.MaxOpenConns != 1 || o.BusyTimeoutMs != 30000 {
+		t.Fatalf("override = %+v", o)
+	}
+	// Zero fields must not wipe defaults.
+	z := resolveDBOptions(DBOptions{})
+	if z.MaxOpenConns != DefaultMaxOpenConns || z.BusyTimeoutMs != DefaultBusyTimeoutMs {
+		t.Fatalf("zero opts = %+v", z)
+	}
+}
+
+func TestInitDBAppliesBusyTimeoutAndPool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opts.db")
+	d, err := InitDB(path, DBOptions{MaxOpenConns: 1, BusyTimeoutMs: 12345})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	var timeout int
+	if err := d.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+		t.Fatal(err)
+	}
+	if timeout != 12345 {
+		t.Fatalf("busy_timeout = %d, want 12345", timeout)
+	}
+	// Stats.MaxOpenConnections reflects SetMaxOpenConns.
+	if got := d.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("MaxOpenConnections = %d, want 1", got)
+	}
+	if _, err := d.Exec(`INSERT INTO hosts (id, hostname, last_seen) VALUES ('h1', 'web01', CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordAvailabilityForAllHosts(d); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, d, `SELECT COUNT(*) FROM host_availability WHERE host_id='h1'`); got != 1 {
+		t.Fatalf("availability samples = %d, want 1", got)
+	}
+}
+
+func TestBusyTimeoutOnEveryConnection(t *testing.T) {
+	d, err := InitDB(filepath.Join(t.TempDir(), "pool.db"), DBOptions{MaxOpenConns: 2, BusyTimeoutMs: 12345})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for range 2 {
+		conn, err := d.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var got int
+		if err := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&got); err != nil || got != 12345 {
+			t.Fatalf("busy_timeout = %d, want 12345 (error: %v)", got, err)
+		}
+	}
 }
 
 func count(t *testing.T, d *sql.DB, q string, args ...any) int {

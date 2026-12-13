@@ -21,12 +21,14 @@ package db
 import (
 	// Standard library imports
 
+	"context"
 	"database/sql" // SQL database interface (works with any SQL database)
-	"fmt"          // Formatted I/O
-	"log"          // Logging
-	"time"         // Connection pool lifetime
+	"database/sql/driver"
+	"fmt"  // Formatted I/O
+	"log"  // Logging
+	"time" // Connection pool lifetime
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver, registers as "sqlite"
+	"modernc.org/sqlite"
 )
 
 // currentSchemaVersion is the current database schema version.
@@ -720,44 +722,78 @@ const (
 		ON host_hostgroups(hostgroup_id);`
 )
 
-// InitDB initializes the database and creates all tables.
-//
-// This function:
-// 1. Opens a connection to the SQLite database file
-// 2. Creates tables if they don't exist
-// 3. Creates indexes for performance
-// 4. Returns a connection that can be used throughout the application
-//
-// Parameters:
-//   - dbPath: Path to the database file (e.g., "cmonit.db")
-//
-// Returns:
-//   - *sql.DB: Database connection (use this for all queries)
-//   - error: nil if successful, error describing problem if failed
-//
-// Important Notes:
-// - If the database file doesn't exist, SQLite creates it automatically
-// - IF NOT EXISTS: Safe to call multiple times (won't fail if tables exist)
-// - The returned *sql.DB is a connection pool, not a single connection
-// - It's safe to use from multiple goroutines (thread-safe)
-// - You should call defer db.Close() in main() to clean up when shutting down
-func InitDB(dbPath string) (*sql.DB, error) {
-	// Open a connection to the SQLite database
-	//
-	// sql.Open() doesn't actually connect to the database yet!
-	// It just validates the driver name and creates a connection pool.
-	// The actual connection happens on the first query.
-	//
-	// Parameters:
-	//   - "sqlite": The driver name registered by modernc.org/sqlite
-	//   - dbPath: The database file path
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		// Failed to open database
-		// This usually means the SQLite driver isn't available
-		// or there's a problem with the file path
-		return nil, fmt.Errorf("failed to open database: %w", err)
+// DefaultMaxOpenConns is the pool size when DBOptions.MaxOpenConns is unset.
+// SQLite still allows only one writer; a larger pool mainly adds SQLITE_BUSY
+// races under concurrent collector pushes.
+const DefaultMaxOpenConns = 10
+
+// DefaultBusyTimeoutMs is how long SQLite retries on a locked database
+// before returning SQLITE_BUSY, when DBOptions.BusyTimeoutMs is unset.
+const DefaultBusyTimeoutMs = 5000
+
+// DBOptions configures SQLite connection behaviour for InitDB.
+// Zero fields keep the defaults (DefaultMaxOpenConns / DefaultBusyTimeoutMs).
+// Set MaxOpenConns to 1 to serialize all DB work through one connection so
+// writers queue in database/sql instead of racing on SQLITE_BUSY.
+type DBOptions struct {
+	MaxOpenConns  int // open connections in the pool; 1 serializes writes
+	BusyTimeoutMs int // PRAGMA busy_timeout in milliseconds
+}
+
+func resolveDBOptions(opts ...DBOptions) DBOptions {
+	o := DBOptions{
+		MaxOpenConns:  DefaultMaxOpenConns,
+		BusyTimeoutMs: DefaultBusyTimeoutMs,
 	}
+	if len(opts) == 0 {
+		return o
+	}
+	if opts[0].MaxOpenConns > 0 {
+		o.MaxOpenConns = opts[0].MaxOpenConns
+	}
+	if opts[0].BusyTimeoutMs > 0 {
+		o.BusyTimeoutMs = opts[0].BusyTimeoutMs
+	}
+	return o
+}
+
+type sqliteConnector struct {
+	path   string
+	driver *sqlite.Driver
+}
+
+func (c sqliteConnector) Connect(context.Context) (driver.Conn, error) {
+	return c.driver.Open(c.path)
+}
+
+func (c sqliteConnector) Driver() driver.Driver { return c.driver }
+
+// InitDB opens (or creates) the SQLite database, runs migrations, and applies
+// WAL / busy_timeout / pool settings. Optional DBOptions override the defaults;
+// MaxOpenConns=1 serializes access through a single connection.
+func InitDB(dbPath string, opts ...DBOptions) (*sql.DB, error) {
+	o := resolveDBOptions(opts...)
+	if len(opts) > 0 && (opts[0].MaxOpenConns < 0 || opts[0].BusyTimeoutMs < 0 || opts[0].BusyTimeoutMs > 2147483647) {
+		return nil, fmt.Errorf("max_open_conns must be non-negative and busy_timeout_ms must be between 0 and 2147483647")
+	}
+	d := &sqlite.Driver{}
+	d.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
+		// These settings are connection-local, including after pool recycling.
+		for _, pragma := range []string{
+			fmt.Sprintf("PRAGMA busy_timeout = %d", o.BusyTimeoutMs),
+			"PRAGMA foreign_keys = ON",
+			"PRAGMA synchronous = NORMAL",
+			"PRAGMA cache_size = -8000",
+		} {
+			if _, err := conn.ExecContext(context.Background(), pragma, nil); err != nil {
+				return fmt.Errorf("%s: %w", pragma, err)
+			}
+		}
+		return nil
+	})
+	db := sql.OpenDB(sqliteConnector{path: dbPath, driver: d})
+	// Migrations that temporarily disable foreign keys need the same connection.
+	db.SetMaxOpenConns(1)
 
 	// Test the connection by pinging the database
 	//
@@ -771,7 +807,7 @@ func InitDB(dbPath string) (*sql.DB, error) {
 	// - sql.Open() doesn't actually connect (lazy initialization)
 	// - We want to fail early if there's a problem
 	// - Better to find out now than on the first query
-	err = db.Ping()
+	err := db.Ping()
 	if err != nil {
 		// Failed to connect to database
 		// This could mean:
@@ -783,22 +819,6 @@ func InitDB(dbPath string) (*sql.DB, error) {
 	}
 
 	log.Printf("[INFO] Connected to database: %s", dbPath)
-
-	// Enable foreign key constraints
-	//
-	// By default, SQLite doesn't enforce foreign keys!
-	// This pragma (special command) enables them.
-	//
-	// With foreign keys enabled:
-	// - Can't insert a service with invalid host_id
-	// - Can't delete a host that has services (referential integrity)
-	//
-	// This prevents data inconsistencies.
-	_, err = db.Exec("PRAGMA foreign_keys = ON;")
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to enable foreign keys: %w", err)
-	}
 
 	// Create schema_version table first
 	// This must exist before we can check the version
@@ -858,33 +878,10 @@ func InitDB(dbPath string) (*sql.DB, error) {
 		log.Printf("[WARN] Failed to enable WAL mode: %v", err)
 	}
 
-	// busy_timeout makes SQLite retry for up to 5s instead of immediately
-	// returning SQLITE_BUSY when another connection holds the write lock -
-	// avoids spurious errors under concurrent collector writes.
-	_, err = db.Exec("PRAGMA busy_timeout = 5000;")
-	if err != nil {
-		log.Printf("[WARN] Failed to set busy_timeout: %v", err)
-	}
-
-	// synchronous=NORMAL is safe (not just fast) under WAL: WAL only loses
-	// the most recent transactions on an OS crash, never corrupts the db.
-	_, err = db.Exec("PRAGMA synchronous = NORMAL;")
-	if err != nil {
-		log.Printf("[WARN] Failed to set synchronous mode: %v", err)
-	}
-
-	// cache_size is negative-KB (here ~8MB) rather than a page count.
-	_, err = db.Exec("PRAGMA cache_size = -8000;")
-	if err != nil {
-		log.Printf("[WARN] Failed to set cache_size: %v", err)
-	}
-
-	// Cap the connection pool. SQLite serializes writers regardless of pool
-	// size, so a large pool just means more contention/timeouts; a modest
-	// cap avoids exhausting file descriptors while still allowing
-	// concurrent readers.
-	db.SetMaxOpenConns(10)
+	db.SetMaxOpenConns(o.MaxOpenConns)
 	db.SetConnMaxLifetime(time.Hour)
+	log.Printf("[INFO] SQLite pool: max_open_conns=%d busy_timeout_ms=%d",
+		o.MaxOpenConns, o.BusyTimeoutMs)
 
 	// Create all tables
 	//

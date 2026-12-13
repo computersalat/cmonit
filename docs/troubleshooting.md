@@ -243,6 +243,30 @@ sudo grep -E "ERROR|FATAL" /var/log/daemon.log | grep cmonit | tail -20
 
 ## Performance Issues
 
+### SQLITE_BUSY / hosts marked Stale
+
+Under many concurrent Monit pushes, collector writes can fail with
+`database is locked (SQLITE_BUSY)`. Failed stores leave `hosts.last_seen`
+unchanged; after five minutes the status page shows **Stale**.
+
+**Mitigation (config / CLI):** serialize cmonit's SQLite access and allow
+more time for external locks. Restart cmonit after changing these.
+
+```toml
+[storage]
+max_open_conns = 1          # reads and writes share one connection
+busy_timeout_ms = 30000     # SQLite lock wait, not the pool queue timeout
+```
+
+Equivalent flags: `-db-max-open-conns 1 -db-busy-timeout-ms 30000`.
+
+Confirm at startup: log line
+`SQLite pool: max_open_conns=1 busy_timeout_ms=30000`.
+
+With a single connection, long dashboard queries or maintenance writes can
+delay incoming reports. Check collector latency as well as `SQLITE_BUSY`
+messages after switching.
+
 ### Dashboard Loading Slowly
 
 **Check database size:**

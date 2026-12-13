@@ -17,22 +17,22 @@ import (
 	// Standard library imports
 	// These are packages built into Go - no need to install separately
 
-	"compress/gzip"  // Gzip compression/decompression
-	"context"        // Alert engine lifetime
-	"database/sql"   // SQL database interface
-	"flag"           // Command-line flag parsing
-	"fmt"            // Formatted I/O - like printf() in C
-	"io"             // I/O operations
-	"log"            // Logging to stderr with timestamps
-	"log/syslog"     // Syslog support for daemon logging
-	"net/http"       // HTTP client and server functionality
-	"os"             // Operating system functions (exit codes, etc.)
-	"os/signal"      // Signal handling for graceful shutdown
-	"path/filepath"  // File path manipulation
-	"strconv"        // String conversion utilities
-	"strings"        // String manipulation
-	"syscall"        // System call interface (for signal constants)
-	"time"           // Time operations and ticker
+	"compress/gzip" // Gzip compression/decompression
+	"context"       // Alert engine lifetime
+	"database/sql"  // SQL database interface
+	"flag"          // Command-line flag parsing
+	"fmt"           // Formatted I/O - like printf() in C
+	"io"            // I/O operations
+	"log"           // Logging to stderr with timestamps
+	"log/syslog"    // Syslog support for daemon logging
+	"net/http"      // HTTP client and server functionality
+	"os"            // Operating system functions (exit codes, etc.)
+	"os/signal"     // Signal handling for graceful shutdown
+	"path/filepath" // File path manipulation
+	"strconv"       // String conversion utilities
+	"strings"       // String manipulation
+	"syscall"       // System call interface (for signal constants)
+	"time"          // Time operations and ticker
 
 	// External packages
 	"golang.org/x/crypto/bcrypt" // Bcrypt password hashing
@@ -71,7 +71,8 @@ var debugEnabled bool
 // version is the application version number.
 //
 // This variable is set at build time using -ldflags:
-//   go build -ldflags "-X main.version=1.0.0" -o cmonit ./cmd/cmonit
+//
+//	go build -ldflags "-X main.version=1.0.0" -o cmonit ./cmd/cmonit
 //
 // If not set during build, defaults to "dev" (development build).
 var version = "dev"
@@ -169,6 +170,12 @@ func main() {
 	retentionDays := flag.Int("retention-days", 30,
 		"Days of metrics/events history to keep; older rows are pruned hourly")
 
+	dbMaxOpenConns := flag.Int("db-max-open-conns", db.DefaultMaxOpenConns,
+		"SQLite max open connections (1 serializes writes; default 10)")
+
+	dbBusyTimeoutMs := flag.Int("db-busy-timeout-ms", db.DefaultBusyTimeoutMs,
+		"SQLite busy_timeout in milliseconds before SQLITE_BUSY (default 5000)")
+
 	// Parse command-line flags
 	//
 	// flag.Parse() processes os.Args (command-line arguments)
@@ -180,6 +187,8 @@ func main() {
 	//   ./cmonit -listen [::]:3000              # IPv6 all interfaces
 	//   ./cmonit -collector 9000 -listen :4000  # Custom ports
 	flag.Parse()
+	explicitFlags := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { explicitFlags[f.Name] = true })
 
 	// Handle -hash-password utility command
 	//
@@ -249,6 +258,12 @@ func main() {
 		*debugFlag = config.MergeBool(cfg.Logging.Debug, *debugFlag)
 		*daemonMode = config.MergeBool(cfg.Process.Daemon, *daemonMode)
 		*retentionDays = config.MergeInt(cfg.Storage.RetentionDays, *retentionDays, 30)
+		if !explicitFlags["db-max-open-conns"] {
+			*dbMaxOpenConns = cfg.Storage.MaxOpenConns
+		}
+		if !explicitFlags["db-busy-timeout-ms"] {
+			*dbBusyTimeoutMs = cfg.Storage.BusyTimeoutMs
+		}
 		// Opt-in Virtual Machines overview (default false when unset in TOML).
 		web.SetVirshOverview(cfg.Web.VirshOverview, cfg.Web.VirshOverviewService)
 	}
@@ -427,8 +442,10 @@ func main() {
 	// - Thread-safe (can be used from multiple goroutines)
 	// - Should be created once and reused throughout the application
 	//
-	// *dbPath dereferences the pointer to get the actual string value
-	database, err := db.InitDB(*dbPath)
+	database, err := db.InitDB(*dbPath, db.DBOptions{
+		MaxOpenConns:  *dbMaxOpenConns,
+		BusyTimeoutMs: *dbBusyTimeoutMs,
+	})
 	if err != nil {
 		// Failed to initialize database - can't continue
 		// log.Fatalf() prints the error and exits with code 1
@@ -1289,8 +1306,9 @@ func parseSyslogFacility(facility string) (syslog.Priority, error) {
 // 1. Extract credentials from Authorization header
 // 2. Compare username (always plain text comparison)
 // 3. Compare password based on format:
-//    - plain: Direct string comparison
-//    - bcrypt: Hash the incoming password and compare with stored hash
+//   - plain: Direct string comparison
+//   - bcrypt: Hash the incoming password and compare with stored hash
+//
 // 4. If match: call next handler
 // 5. If no match: return 401 Unauthorized
 //

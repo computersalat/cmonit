@@ -110,6 +110,16 @@ type StorageConfig struct {
 	// RetentionDays controls how long metrics/events are kept before a
 	// background job prunes them. 0 or unset means "use the default" (30).
 	RetentionDays int `toml:"retention_days"`
+
+	// MaxOpenConns caps database/sql open connections. 0 or unset uses the
+	// built-in default (10). Set to 1 to serialize all SQLite access through
+	// one connection (avoids SQLITE_BUSY under concurrent collector writes).
+	MaxOpenConns int `toml:"max_open_conns"`
+
+	// BusyTimeoutMs is PRAGMA busy_timeout in milliseconds. 0 or unset uses
+	// the built-in default (5000). Raise under write contention so SQLite
+	// waits instead of failing collector pushes immediately.
+	BusyTimeoutMs int `toml:"busy_timeout_ms"`
 }
 
 // LoggingConfig contains logging settings.

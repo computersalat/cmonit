@@ -94,6 +94,18 @@ database = "/var/db/cmonit/cmonit.db"
 # Default: "/var/run/cmonit/cmonit.pid"
 pidfile = "/var/run/cmonit/cmonit.pid"
 
+# Metrics/events retention in days (hourly prune). Default: 30
+# retention_days = 30
+
+# SQLite connection pool size. Default: 10
+# Set to 1 under collector write pressure (SQLITE_BUSY / "Stale" hosts):
+# database/sql then queues writers on one connection instead of racing.
+# max_open_conns = 1
+
+# How long SQLite waits on a locked DB before SQLITE_BUSY (ms). Default: 5000
+# Raise if pushes still time out while another writer holds the lock.
+# busy_timeout_ms = 30000
+
 # Logging Configuration
 [logging]
 # Syslog facility for daemon logging

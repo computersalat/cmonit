@@ -225,8 +225,8 @@ func StoreHost(db queryer, server *parser.Server, platform *parser.Platform, sys
 		server.Uptime,
 		server.Poll,
 		now.UTC().Format(lastSeenFormat),
-		now,  // created_at for new hosts
-		"",   // description for new hosts (empty)
+		now, // created_at for new hosts
+		"",  // description for new hosts (empty)
 	)
 
 	// Check if the query failed
@@ -298,8 +298,9 @@ func StoreHost(db queryer, server *parser.Server, platform *parser.Platform, sys
 //   - error: nil if successful, error if failed
 //
 // Example usage:
-//   StoreEvent(db, "host123", "nginx", 0x20, "Connection failed")
-//   StoreEvent(db, "host123", "webserver", 0x40000, "Monit daemon restarted")
+//
+//	StoreEvent(db, "host123", "nginx", 0x20, "Connection failed")
+//	StoreEvent(db, "host123", "webserver", 0x40000, "Monit daemon restarted")
 func StoreEvent(db queryer, hostID, serviceName string, eventType int, message string) error {
 	const query = `
 		INSERT INTO events (
@@ -342,7 +343,8 @@ func StoreEvent(db queryer, hostID, serviceName string, eventType int, message s
 //   - error: nil if successful, error if failed
 //
 // Example usage:
-//   RecordHostAvailability(db, "host123", time.Now().Unix(), 60)
+//
+//	RecordHostAvailability(db, "host123", time.Now().Unix(), 60)
 func RecordHostAvailability(db queryer, hostID string, timestamp int64, pollInterval int64) error {
 	// Get the last_seen time from the hosts table to check connectivity
 	var lastSeen int64
@@ -449,7 +451,7 @@ func RecordHostAvailability(db queryer, hostID string, timestamp int64, pollInte
 func RecordAvailabilityForAllHosts(db *sql.DB) error {
 	// Query all hosts with their poll intervals
 	const query = `
-		SELECT id, CAST(strftime('%s', last_seen) AS INTEGER) as last_seen, poll_interval
+		SELECT id, poll_interval
 		FROM hosts
 		WHERE poll_interval > 0
 	`
@@ -467,33 +469,33 @@ func RecordAvailabilityForAllHosts(db *sql.DB) error {
 	recordedCount := 0
 	errorCount := 0
 
-	// Iterate through all hosts
+	type pollTarget struct {
+		id       string
+		interval int64
+	}
+	var targets []pollTarget
 	for rows.Next() {
-		var hostID string
-		var lastSeen int64
-		var pollInterval int64
-
-		err := rows.Scan(&hostID, &lastSeen, &pollInterval)
-		if err != nil {
+		var target pollTarget
+		if err := rows.Scan(&target.id, &target.interval); err != nil {
 			log.Printf("[WARN] Failed to scan host row: %v", err)
 			errorCount++
 			continue
 		}
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("error iterating hosts: %w", err)
+	}
 
-		// Record availability for this host
-		err = RecordHostAvailability(db, hostID, now, pollInterval)
-		if err != nil {
-			log.Printf("[WARN] Failed to record availability for host %s: %v", hostID, err)
+	// Exhaust the cursor before issuing queries on the single-connection pool.
+	for _, target := range targets {
+		if err := RecordHostAvailability(db, target.id, now, target.interval); err != nil {
+			log.Printf("[WARN] Failed to record availability for host %s: %v", target.id, err)
 			errorCount++
 			continue
 		}
 
 		recordedCount++
-	}
-
-	// Check for errors during row iteration
-	if err = rows.Err(); err != nil {
-		return fmt.Errorf("error iterating hosts: %w", err)
 	}
 
 	if debugMode {
@@ -664,17 +666,17 @@ func StoreService(db queryer, hostID string, service *parser.Service) error {
 	// Execute the query
 	_, err := db.Exec(
 		query,
-		hostID,              // Which host this service belongs to
-		service.Name,        // Service name (e.g., "nginx", "system", "sshd")
-		service.Type,        // Service type (0-8, see parser.Service docs)
-		service.Status,      // Current status (0=OK, 1=failed, etc.)
-		service.Monitor,     // Monitor bitmask (0=off, 1=on, 2=init, 4=waiting; may be OR-combined)
-		pid,                 // Process ID (for process services)
-		cpuPercent,          // CPU usage % (for process services)
-		memoryPercent,       // Memory usage % (for process services)
-		memoryKB,            // Memory usage in KB (for process services)
-		collectedAt,         // When Monit collected this data
-		now,                 // When we received/processed it
+		hostID,          // Which host this service belongs to
+		service.Name,    // Service name (e.g., "nginx", "system", "sshd")
+		service.Type,    // Service type (0-8, see parser.Service docs)
+		service.Status,  // Current status (0=OK, 1=failed, etc.)
+		service.Monitor, // Monitor bitmask (0=off, 1=on, 2=init, 4=waiting; may be OR-combined)
+		pid,             // Process ID (for process services)
+		cpuPercent,      // CPU usage % (for process services)
+		memoryPercent,   // Memory usage % (for process services)
+		memoryKB,        // Memory usage in KB (for process services)
+		collectedAt,     // When Monit collected this data
+		now,             // When we received/processed it
 	)
 
 	if err != nil {
@@ -708,8 +710,9 @@ func StoreService(db queryer, hostID string, service *parser.Service) error {
 //   - error: nil if successful, error if failed
 //
 // Example usage:
-//   StoreMetric(db, "host123", "system", "cpu", "user", 25.5, time.Now())
-//   StoreMetric(db, "host123", "system", "memory", "percent", 45.2, time.Now())
+//
+//	StoreMetric(db, "host123", "system", "cpu", "user", 25.5, time.Now())
+//	StoreMetric(db, "host123", "system", "memory", "percent", 45.2, time.Now())
 func StoreMetric(db queryer, hostID, serviceName, metricType, metricName string, value float64, collectedAt time.Time) error {
 	// The series row is created on first use; a second point in the same
 	// second replaces the first (the primary key is series_id, ts).
@@ -970,6 +973,7 @@ func StoreProcessMetrics(db queryer, hostID string, service *parser.Service) err
 //
 // Returns:
 //   - error: nil if everything stored successfully, error if any part failed
+//
 // StoreHostGroups stores the hostgroups for a given host.
 //
 // This function:
@@ -1705,14 +1709,14 @@ func StoreRemoteHostMetrics(db queryer, hostID string, service *parser.Service) 
 
 // DeleteHostStats contains statistics about what was deleted during host deletion
 type DeleteHostStats struct {
-	Services           int64 // Number of services deleted
-	Metrics            int64 // Number of metrics records deleted
-	FilesystemMetrics  int64 // Number of filesystem metrics deleted
-	NetworkMetrics     int64 // Number of network metrics deleted
-	FileMetrics        int64 // Number of file metrics deleted
-	ProgramMetrics     int64 // Number of program metrics deleted
-	RemoteHostMetrics  int64 // Number of remote host metrics deleted
-	Events             int64 // Number of events deleted
+	Services          int64 // Number of services deleted
+	Metrics           int64 // Number of metrics records deleted
+	FilesystemMetrics int64 // Number of filesystem metrics deleted
+	NetworkMetrics    int64 // Number of network metrics deleted
+	FileMetrics       int64 // Number of file metrics deleted
+	ProgramMetrics    int64 // Number of program metrics deleted
+	RemoteHostMetrics int64 // Number of remote host metrics deleted
+	Events            int64 // Number of events deleted
 }
 
 // DeleteHost removes a host and all associated data from the database.

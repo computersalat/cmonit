@@ -37,7 +37,7 @@ Collector and web have independent credentials and TLS settings. Config preceden
 
 ### Database (`internal/db`)
 
-SQLite via `modernc.org/sqlite`. The driver name is `"sqlite"`, not `"sqlite3"`. WAL mode.
+SQLite via `modernc.org/sqlite`. The driver name is `"sqlite"`, not `"sqlite3"`. WAL mode. Pool size and `busy_timeout` are configurable (`storage.max_open_conns` / `-db-max-open-conns`, `storage.busy_timeout_ms` / `-db-busy-timeout-ms`); `max_open_conns=1` serializes writes.
 - Schema changes are additive migrations in `schema.go:MigrateSchema()`: bump `currentSchemaVersion` (currently 18) and append a `case`. Also update the fresh-install schema definition in the same file.
 - `metrics` is `(series_id, ts INTEGER, value)` clustered on its primary key, with the long strings in `metric_series`; it has no secondary indexes (graphs and pruning range-scan per series). Keep new `metrics` queries series-based.
 - `latest_metrics` is a cache of each series' newest value, upserted during ingest (`storage.go`). Status-page reads depend on it instead of scanning `metrics`. Changes to metric writes must keep it in sync.

@@ -41,27 +41,27 @@ type DashboardData struct {
 //
 // This combines data from the hosts and services tables.
 type HostWithServices struct {
-	ID            string    // Unique host ID from Monit
-	Hostname      string    // Display name (e.g., "bigone")
-	Version       string    // Monit version
-	OSName        string    // Operating system name
-	OSRelease     string    // OS version/release
-	Machine       string    // CPU architecture
-	CPUCount      int       // Number of CPU cores
-	TotalMemory   int64     // Total RAM in bytes
-	TotalSwap     int64     // Total swap in bytes
-	SystemUptime  *int64    // System uptime in seconds
-	Boottime      *int64    // Unix timestamp of last boot
-	LastSeen      time.Time // Last successful update
-	Services      []Service // All services on this host (flat; used by graphs)
+	ID            string             // Unique host ID from Monit
+	Hostname      string             // Display name (e.g., "bigone")
+	Version       string             // Monit version
+	OSName        string             // Operating system name
+	OSRelease     string             // OS version/release
+	Machine       string             // CPU architecture
+	CPUCount      int                // Number of CPU cores
+	TotalMemory   int64              // Total RAM in bytes
+	TotalSwap     int64              // Total swap in bytes
+	SystemUptime  *int64             // System uptime in seconds
+	Boottime      *int64             // Unix timestamp of last boot
+	LastSeen      time.Time          // Last successful update
+	Services      []Service          // All services on this host (flat; used by graphs)
 	ServiceGroups []ServiceTypeGroup // Services grouped by Monit type for overview tables
-	IsStale       bool      // True if not seen in 5+ minutes (deprecated, use HealthStatus)
-	PollInterval  int       // Monit poll interval in seconds
-	HealthStatus  string    // Host health status: "green", "yellow", "red"
-	HealthEmoji   string    // Health status emoji: 🟢, 🟡, 🔴
-	HealthLabel   string    // Health status label: "Healthy", "Warning", "Offline"
-	LastSeenText  string    // Human-readable "last seen" text (e.g., "5 minutes ago")
-	Description   string    // User-defined HTML description/notes for this host
+	IsStale       bool               // True if not seen in 5+ minutes (deprecated, use HealthStatus)
+	PollInterval  int                // Monit poll interval in seconds
+	HealthStatus  string             // Host health status: "green", "yellow", "red"
+	HealthEmoji   string             // Health status emoji: 🟢, 🟡, 🔴
+	HealthLabel   string             // Health status label: "Healthy", "Warning", "Offline"
+	LastSeenText  string             // Human-readable "last seen" text (e.g., "5 minutes ago")
+	Description   string             // User-defined HTML description/notes for this host
 	// Virsh is set when this host has a Monit program check named "virsh-running"
 	// (KVM hosts). Shown as a dedicated Virtual Machines table on the overview.
 	Virsh *VirshOverview
@@ -82,35 +82,35 @@ type ServiceTypeGroup struct {
 //
 // Maps to the services table in the database.
 type Service struct {
-	Name          string    // Service name (e.g., "sshd", "nginx")
-	Type          int       // Service type (3=process, 5=system, 7=program)
-	TypeName      string    // Human-readable type ("Process", "System", etc.")
-	Status        int       // 0=ok, 1=warning, 2=critical
-	StatusName    string    // Human-readable status ("OK", "Warning", "Critical")
-	StatusColor   string    // CSS color class ("green", "yellow", "red")
-	Monitor       int       // 0=not monitored, 1=monitored
-	PID           *int      // Process ID (for process services)
-	CPUPercent    *float64  // CPU usage % (for process services)
-	MemoryPercent *float64  // Memory usage % (for process / system services)
-	MemoryKB      *int64    // Memory usage in KB (for process / system services)
+	Name          string   // Service name (e.g., "sshd", "nginx")
+	Type          int      // Service type (3=process, 5=system, 7=program)
+	TypeName      string   // Human-readable type ("Process", "System", etc.")
+	Status        int      // 0=ok, 1=warning, 2=critical
+	StatusName    string   // Human-readable status ("OK", "Warning", "Critical")
+	StatusColor   string   // CSS color class ("green", "yellow", "red")
+	Monitor       int      // 0=not monitored, 1=monitored
+	PID           *int     // Process ID (for process services)
+	CPUPercent    *float64 // CPU usage % (for process services)
+	MemoryPercent *float64 // Memory usage % (for process / system services)
+	MemoryKB      *int64   // Memory usage in KB (for process / system services)
 	// Filesystem metrics (type 0) — latest row from filesystem_metrics.
 	MountPath    string   // Mount/device path (from metrics.path or service name)
 	BlockPercent *float64 // Disk usage %
 	BlockUsageMB *float64 // Used space in MB
 	BlockTotalMB *float64 // Total space in MB
 	// System metrics (type 5) — from latest_metrics.
-	Load1Min  *float64
-	Load5Min  *float64
-	Load15Min *float64
+	Load1Min    *float64
+	Load5Min    *float64
+	Load15Min   *float64
 	SwapPercent *float64
 	// Program metrics (type 7) — from program_metrics.
 	ExitStatus    *int
 	ProgramOutput string // Truncated last program output
 	// Network metrics (type 8) — from network_metrics (may be empty).
 	LinkState        *int
-	LinkSpeed        *int64 // bits per second
-	DownloadBytesNow *int64 // bytes/s
-	UploadBytesNow   *int64 // bytes/s
+	LinkSpeed        *int64    // bits per second
+	DownloadBytesNow *int64    // bytes/s
+	UploadBytesNow   *int64    // bytes/s
 	CollectedAt      time.Time // When metrics were last collected
 }
 
@@ -160,18 +160,18 @@ type Event struct {
 
 // ServiceDetailData holds data for the service detail page.
 type ServiceDetailData struct {
-	HostID          string              // Host ID
-	Hostname        string              // Host display name
-	Service         Service             // Service information
-	FilesystemData  *FilesystemMetrics  // Filesystem metrics (if type 0)
-	FileData        *FileMetrics        // File metrics (if type 2)
-	ProcessData     *ProcessMetrics     // Process metrics (if type 3)
-	SystemData      *SystemMetrics      // System metrics (if type 5)
-	ProgramData     *ProgramMetrics     // Program metrics (if type 7)
-	NetworkData     *NetworkMetrics     // Network metrics (if type 8)
-	RemoteHostData  *RemoteHostMetrics  // Remote host metrics (if type 3 or 4)
-	LastUpdate      time.Time           // When this data was retrieved
-	AppVersion      string              // Application version (e.g., "1.0.0")
+	HostID         string             // Host ID
+	Hostname       string             // Host display name
+	Service        Service            // Service information
+	FilesystemData *FilesystemMetrics // Filesystem metrics (if type 0)
+	FileData       *FileMetrics       // File metrics (if type 2)
+	ProcessData    *ProcessMetrics    // Process metrics (if type 3)
+	SystemData     *SystemMetrics     // System metrics (if type 5)
+	ProgramData    *ProgramMetrics    // Program metrics (if type 7)
+	NetworkData    *NetworkMetrics    // Network metrics (if type 8)
+	RemoteHostData *RemoteHostMetrics // Remote host metrics (if type 3 or 4)
+	LastUpdate     time.Time          // When this data was retrieved
+	AppVersion     string             // Application version (e.g., "1.0.0")
 }
 
 // FilesystemMetrics holds filesystem service metrics.
@@ -204,21 +204,21 @@ type ProcessMetrics struct {
 
 // NetworkMetrics holds network interface service metrics.
 type NetworkMetrics struct {
-	LinkState            int     // Link state (0=down, 1=up)
-	LinkSpeed            int64   // Link speed in bits per second
-	LinkDuplex           int     // Duplex mode (0=half, 1=full)
-	DownloadPacketsNow   int64   // Current download packets per second
-	DownloadPacketsTotal int64   // Total download packets since boot
-	DownloadBytesNow     int64   // Current download bytes per second
-	DownloadBytesTotal   int64   // Total download bytes since boot
-	DownloadErrorsNow    int64   // Current download errors per second
-	DownloadErrorsTotal  int64   // Total download errors since boot
-	UploadPacketsNow     int64   // Current upload packets per second
-	UploadPacketsTotal   int64   // Total upload packets since boot
-	UploadBytesNow       int64   // Current upload bytes per second
-	UploadBytesTotal     int64   // Total upload bytes since boot
-	UploadErrorsNow      int64   // Current upload errors per second
-	UploadErrorsTotal    int64   // Total upload errors since boot
+	LinkState            int   // Link state (0=down, 1=up)
+	LinkSpeed            int64 // Link speed in bits per second
+	LinkDuplex           int   // Duplex mode (0=half, 1=full)
+	DownloadPacketsNow   int64 // Current download packets per second
+	DownloadPacketsTotal int64 // Total download packets since boot
+	DownloadBytesNow     int64 // Current download bytes per second
+	DownloadBytesTotal   int64 // Total download bytes since boot
+	DownloadErrorsNow    int64 // Current download errors per second
+	DownloadErrorsTotal  int64 // Total download errors since boot
+	UploadPacketsNow     int64 // Current upload packets per second
+	UploadPacketsTotal   int64 // Total upload packets since boot
+	UploadBytesNow       int64 // Current upload bytes per second
+	UploadBytesTotal     int64 // Total upload bytes since boot
+	UploadErrorsNow      int64 // Current upload errors per second
+	UploadErrorsTotal    int64 // Total upload errors since boot
 }
 
 // FileMetrics holds file service metrics.
@@ -250,14 +250,14 @@ type SystemMetrics struct {
 	Load15Min float64 // 15-minute load average
 
 	// CPU Usage Breakdown (all values are percentages)
-	CPUUser     float64 // User CPU %
-	CPUSystem   float64 // System CPU %
-	CPUNice     float64 // Nice CPU %
-	CPUWait     float64 // I/O Wait % (Linux only)
-	CPUHardIRQ  float64 // Hard IRQ % (Linux: hardirq, FreeBSD: interrupt)
-	CPUSoftIRQ  float64 // Soft IRQ % (Linux only)
-	CPUSteal    float64 // Steal % (Linux only, virtualization)
-	CPUGuest    float64 // Guest % (Linux only, virtualization)
+	CPUUser      float64 // User CPU %
+	CPUSystem    float64 // System CPU %
+	CPUNice      float64 // Nice CPU %
+	CPUWait      float64 // I/O Wait % (Linux only)
+	CPUHardIRQ   float64 // Hard IRQ % (Linux: hardirq, FreeBSD: interrupt)
+	CPUSoftIRQ   float64 // Soft IRQ % (Linux only)
+	CPUSteal     float64 // Steal % (Linux only, virtualization)
+	CPUGuest     float64 // Guest % (Linux only, virtualization)
 	CPUGuestNice float64 // Guest Nice % (Linux only, virtualization)
 
 	// Memory Usage
@@ -642,15 +642,6 @@ func getDashboardData() (*DashboardData, error) {
 		// A host is stale if last_seen is more than 5 minutes ago
 		host.IsStale = time.Since(host.LastSeen) > 5*time.Minute
 
-		// Query services for this host
-		host.Services, err = getServicesForHost(host.ID)
-		if err != nil {
-			// Log error but continue with other hosts
-			log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
-			host.Services = []Service{} // Empty slice
-		}
-		attachVirshOverview(&host)
-
 		// Append this host to the slice
 		//
 		// append() adds an element to a slice
@@ -663,6 +654,17 @@ func getDashboardData() (*DashboardData, error) {
 	// rows.Err() returns any error that occurred during Next()
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+
+	// Service lookups must not run while the host cursor holds a connection.
+	for i := range hosts {
+		host := &hosts[i]
+		host.Services, err = getServicesForHost(host.ID)
+		if err != nil {
+			log.Printf("[ERROR] Failed to get services for host %s: %v", host.ID, err)
+			host.Services = []Service{}
+		}
+		attachVirshOverview(host)
 	}
 
 	// Build and return the dashboard data
@@ -731,13 +733,15 @@ func getServicesForHost(hostID string) ([]Service, error) {
 		// Convert numeric status to human-readable string and color
 		svc.StatusName, svc.StatusColor = getServiceStatusInfo(svc.Status)
 
-		enrichServiceOverviewMetrics(hostID, &svc)
-
 		services = append(services, svc)
 	}
 
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+
+	for i := range services {
+		enrichServiceOverviewMetrics(hostID, &services[i])
 	}
 
 	return services, nil

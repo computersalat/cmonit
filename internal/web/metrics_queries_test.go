@@ -14,7 +14,7 @@ import (
 
 func setupMetricsDB(t *testing.T) *sql.DB {
 	t.Helper()
-	d, err := cdb.InitDB(filepath.Join(t.TempDir(), "t.db"))
+	d, err := cdb.InitDB(filepath.Join(t.TempDir(), "t.db"), cdb.DBOptions{MaxOpenConns: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +24,33 @@ func setupMetricsDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	return d
+}
+
+func TestSingleConnectionDashboardAndHostGroups(t *testing.T) {
+	d := setupMetricsDB(t)
+	if _, err := d.Exec(`UPDATE hosts SET version = '6.1', os_name = 'Linux', os_release = '',
+		machine = 'amd64', cpu_count = 1, total_memory = 0, total_swap = 0,
+		system_uptime = 0, boottime = 0 WHERE id = 'h1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO services (host_id, name, type, status, monitor, collected_at)
+		VALUES ('h1', 'root', 0, 0, 1, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := cdb.StoreHostGroups(d, "h1", []string{"test"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := getDashboardData()
+	if err != nil || len(data.Hosts) != 1 || len(data.Hosts[0].Services) != 1 {
+		t.Fatalf("dashboard data = %+v, error = %v", data, err)
+	}
+	w := httptest.NewRecorder()
+	HandleHostGroupsAPI(w, httptest.NewRequest("GET", "/api/hostgroups", nil))
+	var result HostGroupsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != 200 ||
+		len(result.Groups) != 1 || len(result.Groups[0].Hostnames) != 1 || result.Groups[0].Hostnames[0] != "web01" {
+		t.Fatalf("hostgroups HTTP %d: %s (%v)", w.Code, w.Body, err)
+	}
 }
 
 func storeMetric(t *testing.T, d *sql.DB, service, typ, name string, v float64, at time.Time) {
