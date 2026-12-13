@@ -94,22 +94,22 @@
             <table class="min-w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                     <tr>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(0, 'status')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(0)">
                             Status<span class="sort-indicator" data-col="0">▲▼</span>
                         </th>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(1, 'string')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(1)">
                             Host<span class="sort-indicator active" data-col="1">▲</span>
                         </th>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(2, 'number')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(2)">
                             % CPU<span class="sort-indicator" data-col="2">▲▼</span>
                         </th>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(3, 'number')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(3)">
                             % Memory<span class="sort-indicator" data-col="3">▲▼</span>
                         </th>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(4, 'services')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(4)">
                             Status Description<span class="sort-indicator" data-col="4">▲▼</span>
                         </th>
-                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(5, 'number')">
+                        <th scope="col" class="sortable px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" onclick="sortTable(5)">
                             Events<span class="sort-indicator" data-col="5">▲▼</span>
                         </th>
                     </tr>
@@ -182,19 +182,29 @@
 
         <!-- Sorting and Auto-refresh Script -->
         <script>
-            let currentSort = { column: 1, direction: 'asc' }; // Default: Host column, ascending
+            const sortStorageKey = 'cmonit:status:sort';
+            const sortTypes = ['status', 'string', 'number', 'number', 'services', 'number'];
+            const statusRanks = { red: 0, orange: 1, green: 2, gray: 3 };
+            let currentSort = { column: 1, direction: 'asc' };
 
-            function sortTable(columnIndex, type) {
-                const tbody = document.getElementById('hostsTableBody');
-                const rows = Array.from(tbody.getElementsByTagName('tr'));
-
-                // Toggle sort direction if clicking the same column
-                if (currentSort.column === columnIndex) {
-                    currentSort.direction = currentSort.direction === 'asc' ? 'desc' : 'asc';
-                } else {
-                    currentSort.column = columnIndex;
-                    currentSort.direction = 'asc';
+            function sortTable(columnIndex) {
+                const direction = currentSort.column === columnIndex && currentSort.direction === 'asc'
+                    ? 'desc' : 'asc';
+                currentSort = { column: columnIndex, direction };
+                try {
+                    sessionStorage.setItem(sortStorageKey, JSON.stringify(currentSort));
+                } catch {
+                    // Sorting still works if browser storage is unavailable.
                 }
+                applySort();
+            }
+
+            function applySort() {
+                const tbody = document.getElementById('hostsTableBody');
+                if (!tbody) return;
+                const { column: columnIndex, direction } = currentSort;
+                const type = sortTypes[columnIndex];
+                const rows = Array.from(tbody.getElementsByTagName('tr'));
 
                 // Get sort value from cell
                 function getSortValue(row, colIndex, sortType) {
@@ -202,9 +212,7 @@
 
                     switch(sortType) {
                         case 'status':
-                            // Status order: green (0) < orange (1) < red (2) < gray (3)
-                            const statusMap = { 'green': 0, 'orange': 1, 'red': 2, 'gray': 3 };
-                            return statusMap[cell.dataset.status] || 999;
+                            return statusRanks[cell.dataset.status] ?? 999;
 
                         case 'string':
                             return (cell.dataset.host || '').toLowerCase();
@@ -238,14 +246,21 @@
                     if (aVal < bVal) comparison = -1;
                     if (aVal > bVal) comparison = 1;
 
-                    return currentSort.direction === 'asc' ? comparison : -comparison;
+                    // A reload starts with server order, not the previous hostname order.
+                    if (type === 'status' && comparison === 0) {
+                        const aHost = getSortValue(a, 1, 'string');
+                        const bHost = getSortValue(b, 1, 'string');
+                        return aHost < bHost ? -1 : aHost > bHost ? 1 : 0;
+                    }
+
+                    return direction === 'asc' ? comparison : -comparison;
                 });
 
                 // Re-append rows in sorted order
                 rows.forEach(row => tbody.appendChild(row));
 
                 // Update sort indicators
-                updateSortIndicators(columnIndex, currentSort.direction);
+                updateSortIndicators(columnIndex, direction);
             }
 
             function updateSortIndicators(activeCol, direction) {
@@ -303,9 +318,18 @@
                 filterHosts();
             }
 
-            // Apply default sort on page load
             window.addEventListener('DOMContentLoaded', function() {
-                sortTable(1, 'string'); // Sort by Host column (alphanumeric)
+                try {
+                    const saved = JSON.parse(sessionStorage.getItem(sortStorageKey));
+                    if (saved && Number.isInteger(saved.column) &&
+                        saved.column >= 0 && saved.column < sortTypes.length &&
+                        (saved.direction === 'asc' || saved.direction === 'desc')) {
+                        currentSort = saved;
+                    }
+                } catch {
+                    // Keep the default for invalid or inaccessible browser storage.
+                }
+                applySort();
             });
 
             // Auto-refresh page every 60 seconds
